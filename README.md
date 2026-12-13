@@ -7,7 +7,7 @@ being worked on, what is ready and what is waiting, next to the agents doing the
 
 - **List.** Items in progress with their agent's live state, then ready, waiting and later items.
 - **Map.** What has to happen before what. Epics are boxes that fold. Hover an item to trace what it waits on and what
-  it unblocks.
+  it unblocks, and click it for its details.
 - **Wall.** The current screen of every item in progress, with the ones that need you first.
 - **Build.** Starts an agent on an item in a new background tab.
 
@@ -29,6 +29,9 @@ cp -R herdr-tracker/mods/herdr-tracker ~/.config/herdr-app/mods/
 
 From a terminal in your project, open the command palette, choose **Beads board**, and pick where it should go: beside
 the pane, in a new tab, or in a floating window.
+
+The layout follows the width of its pane. From 860 px an item opens beside the list or map; below that it takes the whole
+pane.
 
 ## How it finds an item's agent
 

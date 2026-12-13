@@ -1,12 +1,13 @@
-// The Map: what has to happen before what. Scroll or drag to move, pinch or cmd/ctrl-scroll to zoom, hover to trace.
+// The Map: what has to happen before what. Scroll or drag to move, pinch or cmd/ctrl-scroll to zoom, hover to trace, click to open.
 import { div, PathBuilder } from "gpui-kit";
 import { hintOf, layoutMap, stateOf, trace } from "./model.js";
 import { button, colors, column, line, mono, row, small } from "./ui.js";
 
 const [CELL_W, CELL_H, NODE_W, NODE_H, PAD] = [226, 60, 172, 48, 24];
+const SLOP = 5; // a press that moves further than this is a drag, not a click
 
 export function newCamera() {
-  return { x: 0, y: 0, zoom: null, drag: null };
+  return { x: 0, y: 0, zoom: null, drag: null, moved: 0, reveal: null }; // moved: how far the last press dragged
 }
 
 export function zoomBy(cam, factor, at = { x: 0, y: 0 }) {
@@ -29,6 +30,14 @@ export function map(board, width, height) {
   const z = cam.zoom;
   const X = (x) => cam.x + (PAD + x * CELL_W) * z;
   const Y = (y) => cam.y + (PAD + 22 + y * CELL_H) * z;
+  const wanted = cam.reveal && m.nodes.find((n) => n.id === cam.reveal);
+  cam.reveal = null;
+  if (wanted) {
+    // Just far enough to bring the box inside the edges.
+    const into = (at, size, room, least) => Math.max(least - at, Math.min(0, room - PAD - size - at));
+    cam.x += into(X(wanted.x), NODE_W * z, width, PAD);
+    cam.y += into(Y(wanted.y), NODE_H * z, height, PAD + 22);
+  }
   const focus = board.hover ?? board.selected;
   const lit = focus ? trace(m.edges, focus) : null;
 
@@ -53,7 +62,7 @@ export function map(board, width, height) {
     const kids = board.items.filter((i) => i.parent === l.id);
     const b = box.get(l.id);
     return div().absolute().left(b.l).top(Y(l.y) - 6 * z).w(b.r - b.l).h((l.folded ? NODE_H : l.h * CELL_H) * z + 4 * z).rounded(10).border(1).border_color(c.border).bg(c.chrome)
-      .child(row().id(`lane-${l.id}`).h(36 * z).px(10 * z).gap(7).items_center().cursor_pointer().on_click((_e, cx) => board.fold(l.id, cx))
+      .child(row().id(`lane-${l.id}`).h(36 * z).px(10 * z).gap(7).items_center().cursor_pointer().on_click((_e, cx) => cam.moved < SLOP && board.fold(l.id, cx))
         .child(div().flex_none().text_size(11 * z).text_color(c.muted).child(l.folded ? "▸" : "▾"))
         .child(div().min_w(0).truncate().text_size(12 * z).font_semibold().text_color(c.foreground).child(epic?.title ?? l.id))
         .child(small(`${kids.filter((k) => k.status === "closed").length}/${kids.length}`, c.muted).text_size(11 * z)));
@@ -71,7 +80,7 @@ export function map(board, width, height) {
     const faded = lit && !lit.has(n.id);
     return column().id(`node-${n.id}`).absolute().left(X(n.x)).top(Y(n.y)).w(NODE_W * z).h(NODE_H * z).px(9 * z).justify_center().rounded(8).cursor_pointer()
       .border(chosen ? 2 : 1).border_color(chosen ? c.accent : faded || (waits && !state) ? c.input : tone).bg(chosen ? c.raised : c.surface)
-      .on_hover((on, cx) => board.hovering(n.id, on, cx)).on_click((_e, cx) => board.pick(n.id, cx))
+      .on_hover((on, cx) => board.hovering(n.id, on, cx)).on_click((_e, cx) => cam.moved < SLOP && board.open(n.id, cx))
       .child(row().when(faded, dim).gap(6).items_center().child(mono(n.id, c.foreground, 11 * z)).child(div().flex_1()).child(div().flex_none().text_size(10.5 * z).text_color(tone).child(word)))
       .child(row().when(faded, dim).child(line(i.title, c.terminal_foreground ?? c.foreground, 11.5 * z)));
   });
@@ -98,12 +107,14 @@ export function map(board, width, height) {
     })
     .on_mouse_down("left", (e) => {
       cam.drag = e.position;
+      cam.moved = 0;
     })
     .on_window_mouse_move((e, cx) => {
       if (!cam.drag) return;
       if (e.pressed_button !== "left") return void (cam.drag = null);
       const [dx, dy] = [e.position.x - cam.drag.x, e.position.y - cam.drag.y];
       cam.drag = e.position;
+      cam.moved += Math.abs(dx) + Math.abs(dy);
       if (dx || dy) move(dx, dy, cx);
     })
     .on_window_mouse_up("left", () => {

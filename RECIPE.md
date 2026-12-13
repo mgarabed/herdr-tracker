@@ -18,7 +18,7 @@ them and how that agent is doing, draws how items depend on each other, and star
   unblocks. Zoom and Fit are at the bottom right, and a count of unlinked items at the bottom left.
 - **Wall.** A card per item in progress: the last 12 lines of its terminal, its state, Go to tab and Details.
 - **Item.** Id, title, buttons, state and dots, dates, branch, tab, links to other items, and its text as selectable
-  Markdown.
+  Markdown. Field names are `ansi3`, headings `ansi4` and `ansi6`, and inline code has an `ansi5` tint.
 
 ## How it behaves
 
@@ -27,7 +27,7 @@ them and how that agent is doing, draws how items depend on each other, and star
   by it.
 - Colours are theme roles: `blocked` for needs you, `working`, `ansi2` for done and build, `ansi1` for failed, `accent`
   for shape and the traced path.
-- Clicking a row opens the item. On the map, the first click selects and the second opens. Scrolling or dragging moves
+- Clicking a row opens the item. On the map it opens beside the map from 860 px, and the map moves just enough to keep the item in view. A press that moves more than 5 px is a drag, not a click. Scrolling or dragging moves
   the map. Pinching or cmd-scrolling zooms. Hovering dims everything not connected to that item.
 - Build shows what will run, then opens a background tab and posts a toast that leads to it. If no tab appears within 5
   seconds, it shows the command to copy.

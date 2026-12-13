@@ -1,12 +1,21 @@
 // One item: what it is, how far along it is, what it waits on, and what you can do with it.
 import { div } from "gpui-kit";
 import { TextView } from "gpui-base";
-import { hintOf, STAGES, stagesOf, stateOf } from "./model.js";
-import { button, chip, colors, column, fact, glyph, line, mono, row, small, strip } from "./ui.js";
+import { blocks, fields, hintOf, plain, STAGES, stagesOf, stateOf } from "./model.js";
+import { button, chip, colors, column, fact, glyph, line, mono, row, small, strip, tint } from "./ui.js";
 
-export function brief(d) {
-  const part = (title, text) => (typeof text === "string" && text.trim() ? `${title ? `## ${title}\n\n` : ""}${text.trim()}` : null);
-  return [part("", d?.description), part("Design", d?.design), part("Acceptance criteria", d?.acceptance_criteria), part("Notes", d?.notes)].filter(Boolean).join("\n\n");
+// The item's text, with colour for what bd show colours: its fields, headings and inline code.
+function brief(item, parts) {
+  const c = colors();
+  const view = (key, text) => TextView.markdown(`brief-${item.id}-${key}`, text).raw_html(false).selectable(true);
+  return column().gap(22).min_w(0).children(parts.map((f) => column().gap(8).min_w(0)
+    .child(row().gap(10).items_center().child(div().flex_none().text_size(11).font_semibold().text_color(c.ansi3).child(f.title.toUpperCase())).child(div().flex_1().h(1).bg(c.border)))
+    .children(blocks(f.text).map((b, n) => {
+      const key = `${f.title}-${n}`;
+      // TextView has one colour for all its text, so headings are drawn here.
+      if (b.level) return div().min_w(0).pt(n ? 10 : 0).text_size(Math.max(13, 19 - b.level * 2)).line_height("22px").font_semibold().text_color(b.level > 2 ? c.ansi6 : c.ansi4).child(plain(b.text));
+      return div().min_w(0).text_color(c.foreground).child(b.code.reduce((v, [from, to]) => v.highlight_range(from, to, tint(c.ansi5)), view(key, b.text)));
+    }))));
 }
 
 function actions(board, item) {
@@ -49,23 +58,24 @@ export function facts(board, item) {
     .children([links(board, "Waits on", item.blockers), links(board, "Unblocks", unblocks)].filter(Boolean));
 }
 
-export function detail(board, item, width, { back = true } = {}) {
+export function detail(board, item, width, { back = "‹ Board" } = {}) {
   const c = colors();
   const wide = width >= 760;
   const d = board.details.get(item.id);
   const hint = hintOf(item, board.settings.labels);
-  const text = brief(d?.data);
+  const parts = fields(d?.data);
   const body = column().gap(10).min_w(0)
-    .child(row().gap(10).items_center().child(mono(item.id, c.foreground, 13)).child(small(`P${item.priority} · ${item.type} · ${item.status.replace("_", " ")}`, c.muted))
+    .child(row().gap(10).items_center().child(mono(item.id, c.ansi4, 13)).child(mono(`P${item.priority}`, item.priority <= 1 ? c.ansi1 : item.priority === 2 ? c.ansi3 : c.muted))
+      .child(small(item.type, c.muted)).child(small(item.status.replace("_", " "), { in_progress: c.run, closed: c.done }[item.status] ?? c.muted))
       .when(hint, (e) => e.child(chip(hint, c[hint]))))
     .child(div().text_size(19).line_height("26px").font_semibold().text_color(c.foreground).child(item.title));
   const words = d?.error ? div().text_color(c.fail).child(d.error)
-    : text ? TextView.markdown(`brief-${item.id}`, text).raw_html(false).selectable(true)
+    : parts.length ? brief(item, parts)
     : div().text_color(c.muted).child(d ? "No description." : "Loading…");
   const pad = (e) => e.px(wide ? 28 : 16).py(18);
   return column().size_full().min_h(0)
     .when(back, (e) => e.child(row().flex_none().h(40).px(10).items_center().border_b(1).border_color(c.border)
-      .child(row().id("back").h(28).px(8).items_center().rounded(6).cursor_pointer().text_size(12).text_color(c.muted).hover((s) => s.bg(c.hover)).on_click((_e, cx) => board.open(null, cx)).child("‹ Board"))))
+      .child(row().id("back").h(28).px(8).items_center().rounded(6).cursor_pointer().text_size(12).text_color(c.muted).hover((s) => s.bg(c.hover)).on_click((_e, cx) => board.open(null, cx)).child(back))))
     .child(wide
       ? row().flex_1().min_h(0).items_start()
         .child(pad(column().id("brief").flex_1().min_w(0).h_full().overflow_y_scrollbar()).child(body.max_w(720).child(words)))

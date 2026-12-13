@@ -24,6 +24,18 @@ test("settings: each project keeps its own", () => {
   assert.deepEqual(m.settingsFor("broken", null), m.DEFAULTS);
 });
 
+test("blocks: headings apart, inline code found, fences left alone", () => {
+  const b = m.blocks("Intro `a b` and ``c`d``.\n\n## Use `x` ##\n- one `two`\n\n```sh\n# not a heading\necho `no`\n```\nlast `yes`\n### End");
+  assert.deepEqual(b.map((x) => [x.level, x.text.slice(0, 9)]), [[0, "Intro `a "], [2, "Use `x`"], [0, "- one `tw"], [3, "End"]]);
+  const code = (x) => x.code.map(([s, e]) => x.text.slice(s, e));
+  assert.deepEqual(code(b[0]), ["a b", "c`d"]);
+  assert.deepEqual(code(b[2]), ["two", "yes"]);
+  assert.deepEqual(code(m.blocks("an odd ` here\n\nand ` there")[0]), []);
+  assert.deepEqual(m.blocks("```\n# open fence"), [{ level: 0, text: "```\n# open fence", code: [] }]);
+  assert.equal(m.plain("Use `x` in **[docs](https://e.com)** \\* my_var_name"), "Use x in docs * my_var_name");
+  assert.deepEqual(m.fields({ design: " D ", notes: "" }), [{ title: "Design", text: "D" }]);
+});
+
 test("items: blockers and parent come from this item's own edges; odd ids are dropped", () => {
   const [a, ...rest] = m.parseItems(JSON.stringify([
     { id: "app-1", title: "A", priority: 0, status: "open", issue_type: "bug", dependencies: [

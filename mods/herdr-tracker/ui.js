@@ -7,6 +7,8 @@ export function colors() {
   const t = theme();
   return { ...t, you: t.blocked, run: t.working, done: t.ansi2, fail: t.ansi1, shape: t.accent, build: t.ansi2, idle: t.muted, none: t.dim };
 }
+// The same colour, see-through, to go behind text.
+export const tint = (color) => (/^#[0-9a-f]{6}/i.test(color ?? "") ? `${color.slice(0, 7)}33` : color);
 export const MONO = "JetBrains Mono";
 
 export const mono = (text, c, size = 12) => div().flex_none().font_family(MONO).text_size(size).text_color(c).child(text);

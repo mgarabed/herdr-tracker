@@ -208,14 +208,8 @@ export default class Tracker extends View {
   open(id, cx) {
     this.selected = id ?? this.selected;
     this.reading = Boolean(id);
+    this.camera.reveal = id;
     if (id) cx.spawn((cx) => this.read(id, cx));
-    cx.notify();
-  }
-
-  // A click on the map selects first; a second click opens.
-  pick(id, cx) {
-    if (this.selected === id) return this.open(id, cx);
-    this.selected = id;
     cx.notify();
   }
 
@@ -365,6 +359,7 @@ export default class Tracker extends View {
     if (e.key === "down" || e.key === "up") {
       const n = ids.indexOf(this.selected);
       this.selected = ids[e.key === "down" ? Math.min(ids.length - 1, n + 1) : Math.max(0, n - 1)];
+      this.camera.reveal = this.selected;
       if (this.reading || this.size?.width >= 860) cx.spawn((cx) => this.read(this.selected, cx));
     } else if (e.key === "enter" && this.selected) return this.open(this.selected, cx);
     cx.notify();
@@ -433,13 +428,18 @@ export default class Tracker extends View {
     if (!this.loaded) return column().p(16).gap(10).text_color(c.muted).child(this.problem?.text ?? "Reading items…")
       .when(this.project && this.problem, (e) => e.child(mono(this.tilde(this.project.main), c.dim)));
     const item = this.byId.get(this.selected);
-    if (this.reading && item && !(this.view === "list" && width >= 860)) return detail(this, item, width);
+    if (this.reading && item && (this.view === "wall" || width < 860)) return detail(this, item, width);
+    if (this.view === "map" && this.reading && item) {
+      const side = Math.min(560, Math.round(width * 0.42));
+      return row().size_full().items_stretch().child(div().w(width - side).h_full().flex_none().child(map(this, width - side, height)))
+        .child(div().w(side).flex_none().h_full().border_l(1).border_color(c.border).child(detail(this, item, side, { back: "✕ Close" })));
+    }
     if (this.view === "map") return map(this, width, height);
     if (this.view === "wall") return wall(this, width);
     if (width < 860 || !item) return list(this, width);
     const left = Math.min(560, Math.round(width * 0.52));
     return row().size_full().items_stretch().child(div().w(left).h_full().flex_none().child(list(this, left)))
-      .child(div().flex_1().min_w(0).h_full().border_l(1).border_color(c.border).child(detail(this, item, width - left, { back: false })));
+      .child(div().flex_1().min_w(0).h_full().border_l(1).border_color(c.border).child(detail(this, item, width - left, { back: null })));
   }
 
   drawPanel() {
