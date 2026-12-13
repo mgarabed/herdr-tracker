@@ -12,7 +12,7 @@ them and how that agent is doing, draws how items depend on each other, and star
 - **List.** From 440 px wide, a chart of items created and closed over the last 30 days. Then In progress, Finished,
   Ready, Waiting on other items, and Later, 12 rows each until expanded. A row in progress has a state icon, the id in
   JetBrains Mono, the title, the state in words with its age, and four joined dots: worktree, commits, pull request,
-  checks. Finished rows look the same and say Complete. Other rows have priority, id, title, and a hint or what they
+  checks. Finished rows say Complete and have no dots. Other rows have priority, id, title, and a hint or what they
   wait on. Below 440 px the dots move to the second line. From 860 px the selected item shows beside the list.
 - **Map.** Columns are steps until an item can start. An epic is a box around its items. Curves join an item to what it
   unblocks. Zoom and Fit are at the bottom right, and a count of unlinked items at the bottom left.
