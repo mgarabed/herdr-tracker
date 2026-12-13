@@ -1,4 +1,4 @@
-// The small screens: settings, the Build confirmation, the hand-off command, and the opener the palette shows.
+// The small screens: settings, the Build confirmation, the command to copy, and the opener the palette shows.
 import { div } from "gpui-kit";
 import { Input, InputState } from "gpui-base";
 import { basename, DEFAULTS, HINTS } from "./model.js";
@@ -8,19 +8,22 @@ const title = (text) => div().flex_none().text_size(16).font_semibold().text_col
 const code = (text) => div().flex_none().p(11).rounded(7).bg(colors().canvas).font_family(MONO).text_size(12).line_height("18px").text_color(colors().foreground).child(text);
 const note = (text) => div().flex_none().text_size(12).line_height("17px").text_color(colors().muted).child(text);
 
-// Takes the board's place, so nothing under it can be clicked. Esc or its own buttons close it.
-export function sheet(content) {
+// Fills its window. Herdr moves the window with any press that isn't stopped, so controls go in still().
+export function sheet(view, [head, ...rest]) {
   const c = colors();
-  return div().id("sheet").size_full().overflow_y_scrollbar().p(12)
-    .child(column().w_full().max_w(480).mx("auto").flex_none().p(18).gap(13).rounded(11).border(1).border_color(c.input).bg(c.popover).children(content));
+  return column().id("sheet").w_full().p(18).gap(13).bg(c.popover).text_color(c.foreground).text_size(13)
+    .child(row().gap(10).items_center().cursor_grab().child(div().flex_1().min_w(0).child(head)).child(div().flex_none().text_size(11).text_color(c.dim).child("Drag to move")))
+    .children(rest);
 }
+const still = (e) => e.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
 
 export function confirm(board, plan, close) {
   return [
     title(`Build ${plan.item.id}?`), div().text_size(13).text_color(colors().muted).child(plan.item.title),
     note(plan.agent ? "Goes to the idle agent already open in this project:" : "Runs in a new background tab:"),
     code(plan.agent ? plan.prompt : plan.command), fact("Folder", board.tilde(plan.folder)),
-    row().gap(8).justify_end().child(button("cancel", "Cancel", (_e, cx) => close(cx))).child(button("start", "Build", (_e, cx) => board.start(plan, cx), { primary: true })),
+    board.starting ? row().h(28).justify_end().items_center().child(note("Starting…"))
+      : still(row().gap(8).justify_end()).child(button("cancel", "Cancel", close)).child(button("start", "Build", (_e, cx) => board.start(plan, cx), { primary: true })),
   ];
 }
 
@@ -28,7 +31,7 @@ export function handoff(board, plan, close) {
   return [
     title(plan.reason ? "Couldn’t start the build" : `Build ${plan.item.id}`),
     note(plan.reason ? `${plan.reason} Nothing was started. Run this in any terminal:` : "Run this in any terminal:"), code(plan.line),
-    row().gap(8).justify_end().child(button("close", "Close", (_e, cx) => close(cx))).child(button("copy-line", "Copy command", (_e, cx) => (board.copy(plan.line, cx), close(cx)), { primary: true })),
+    still(row().gap(8).justify_end()).child(button("close", "Close", close)).child(button("copy-line", "Copy command", (_e, cx) => (board.copy(plan.line, cx), close()), { primary: true })),
   ];
 }
 
@@ -49,7 +52,7 @@ export function readDraft(d) {
 
 export function settings(board, d, close) {
   const c = colors();
-  const box = (state) => Input.new(state).w_full().h(30).px(9).items_center().rounded(6).border(1).border_color(c.input).bg(c.background).text_size(12).text_color(c.foreground);
+  const box = (state) => still(row().w_full()).child(Input.new(state).w_full().h(30).px(9).items_center().rounded(6).border(1).border_color(c.input).bg(c.background).text_size(12).text_color(c.foreground));
   const name = (text) => div().flex_none().text_size(12).font_semibold().text_color(c.foreground).child(text);
   const set = (key, value) => (_e, cx) => {
     d[key] = value;
@@ -57,7 +60,7 @@ export function settings(board, d, close) {
   };
   const mark = (on, round) => div().flex_none().w(14).h(14).rounded(round ? 7 : 4).border(1.5).border_color(on ? c.accent : c.input).flex().items_center().justify_center()
     .when(on, (e) => e.child(div().w(6).h(6).rounded(round ? 3 : 1.5).bg(c.accent)));
-  const option = (key, value, label, on, round) => row().id(`set-${key}-${value}`).h(26).gap(9).items_center().cursor_pointer().on_click(set(key, value)).child(mark(on, round)).child(line(label, c.foreground));
+  const option = (key, value, label, on, round) => still(row()).id(`set-${key}-${value}`).h(26).gap(9).items_center().cursor_pointer().on_click(set(key, value)).child(mark(on, round)).child(line(label, c.foreground));
   return [
     title(`Settings for ${basename(board.project.main)}`),
     column().gap(2).child(name("When I press Build"))
@@ -70,7 +73,7 @@ export function settings(board, d, close) {
     column().gap(5).child(name("Labels for hints")).child(row().gap(8).children(HINTS.map((h) => column().flex_1().min_w(0).gap(3).child(note(h)).child(box(d.labels[h])))))
       .child(note("Items with one of these beads labels show what they need next.")),
     option("github", !d.github, "Show pull requests and checks (runs gh)", d.github, false),
-    row().gap(8).justify_end().child(button("cancel", "Cancel", (_e, cx) => close(cx))).child(button("save", "Save", (_e, cx) => board.saveSettings(readDraft(d), cx), { primary: true })),
+    still(row().gap(8).justify_end()).child(button("cancel", "Cancel", close)).child(button("save", "Save", () => board.saveSettings(readDraft(d)), { primary: true })),
   ];
 }
 

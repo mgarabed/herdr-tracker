@@ -18,6 +18,7 @@ const SCREENS_MS = 3000;
 const STARTED_MS = 5000; // how long a new tab has to appear
 const SENT_MS = 120000; // how long Build stays off after a press, while the agent makes its worktree
 const VIEWS = [["list", "List"], ["map", "Map"], ["wall", "Wall"]];
+const SENT = `${MOD}.sent`; // { "<project> <id>": when Build last started it, for SENT_MS }
 const PULL_FIELDS = "number,url,headRefName,isDraft,statusCheckRollup";
 
 // The folder the person is in: the focused pane's, else one from the shown tab, else one from the space.
@@ -34,6 +35,7 @@ export default class Tracker extends View {
   init(_props, cx) {
     const p = props() ?? {};
     this.opening = Boolean(p.overlay) && !p.folder;
+    this.panel = null; // only in a small window of its own: { kind: "confirm" | "handoff" | "settings", … }
     this.handle = cx.focus_handle();
     this.polling = false;
     this.project = null; // { main }: the first worktree
@@ -53,15 +55,17 @@ export default class Tracker extends View {
     this.selected = null;
     this.hover = null;
     this.reading = false; // the item page covers the view
-    this.panel = null; // { kind: "confirm" | "handoff" | "settings", … }
-    this.sent = new Map(); // id -> when Build last started it here, until its tab or worktree shows
     this.expanded = new Set();
     this.folded = new Set();
     this.camera = newCamera();
     this.size = null;
     this.way = 0;
-    if (this.opening) this.handle.focus();
-    if (checking()) return;
+    if (p.panel) {
+      this.project = { main: p.folder };
+      this.panel = p.panel === "settings" ? { kind: "settings", draft: draft(this.settings) } : { kind: p.panel, plan: p.plan };
+    }
+    if (this.opening || this.panel) this.handle.focus();
+    if (checking() || this.panel) return;
     cx.spawn(async (cx) => {
       const at = p.folder ? { folder: p.folder } : here();
       if (at.remote) this.problem = { kind: "remote", text: "This space is on another machine. The board only reads projects on this one." };
@@ -243,30 +247,40 @@ export default class Tracker extends View {
   build(id, cx) {
     const item = this.byId.get(id);
     if (!item || this.justSent(id)) return;
-    const plan = { item, ...buildPlan(item, this.settings, this.project.main) };
-    if (this.settings.target === "copy") this.panel = { kind: "handoff", plan };
-    else {
-      if (this.settings.target === "idle") plan.agent = idleAgent({ agents: agents(), panes: panes(), work: this.work, main: this.project.main });
-      if (!this.settings.confirm) return this.start(plan, cx);
-      this.panel = { kind: "confirm", plan };
-    }
-    cx.notify();
+    const plan = { item: { id, title: item.title }, space: spaces().find((s) => s.active)?.id, ...buildPlan(item, this.settings, this.project.main) };
+    if (this.settings.target === "copy") return this.openPanel("handoff", plan);
+    if (this.settings.target === "idle") plan.agent = idleAgent({ agents: agents(), panes: panes(), work: this.work, main: this.project.main });
+    if (this.settings.confirm) this.openPanel("confirm", plan);
+    else this.start(plan, cx);
   }
 
+  // A small window over the board. It can be dragged, and opens next time where it was left.
+  openPanel(panel, plan) {
+    const kind = panel === "settings" ? "settings" : "build";
+    openOverlay({ kind: "window", key: `${MOD}:${kind}`, mod: MOD, width: 480, props: { folder: this.project.main, panel, ...(plan && { plan }) } });
+  }
+
+  // Shared, so every board of this project knows, whichever window started it.
   justSent(id) {
-    return Date.now() - (this.sent.get(id) ?? 0) < SENT_MS;
+    return Date.now() - (shared(SENT)?.[`${this.project.main} ${id}`] ?? 0) < SENT_MS;
+  }
+  markSent(id, at) {
+    const recent = Object.entries(shared(SENT) ?? {}).filter(([, t]) => Date.now() - t < SENT_MS);
+    setShared(SENT, { ...Object.fromEntries(recent), [`${this.project.main} ${id}`]: at });
   }
 
   start(plan, cx) {
-    this.panel = null;
-    this.sent.set(plan.item.id, Date.now());
+    if (this.starting) return;
+    this.starting = true;
+    this.markSent(plan.item.id, Date.now());
     cx.notify();
     cx.spawn(async (cx) => {
       const reason = plan.agent ? await this.send(plan) : await this.newTab(plan, cx);
-      if (reason) {
-        this.sent.delete(plan.item.id);
-        this.panel = { kind: "handoff", plan: { ...plan, reason } };
-      }
+      this.starting = false;
+      if (reason || !plan.agent) this.markSent(plan.item.id, 0); // a new tab shows on the board by itself
+      if (reason && this.panel) this.panel = { kind: "handoff", plan: { ...plan, reason } };
+      else if (reason) this.openPanel("handoff", { ...plan, reason });
+      else if (this.panel) this.dismiss();
       cx.notify();
     });
   }
@@ -284,9 +298,9 @@ export default class Tracker extends View {
   }
 
   async newTab(plan, cx) {
-    const space = spaces().find((s) => s.active);
-    const before = new Set(space?.tabs.map((t) => t.id));
-    if (!space) return "No space is open.";
+    const space = spaces().find((s) => s.id === plan.space);
+    if (!space) return "The space this was for is closed.";
+    const before = new Set(space.tabs.map((t) => t.id));
     run("tab.new", { name: plan.name, space: space.id, folder: plan.folder, argv: plan.argv, focus: false });
     for (let waited = 0; waited < STARTED_MS; waited += 250) {
       await cx.sleep(250);
@@ -298,15 +312,13 @@ export default class Tracker extends View {
     return "Herdr didn’t open a tab.";
   }
 
-  saveSettings(raw, cx) {
+  saveSettings(raw) {
     setShared(SETTINGS, withSettings(shared(SETTINGS), this.project.main, raw));
-    this.pullsAt = 0;
-    this.dismiss(cx);
+    this.dismiss();
   }
 
-  dismiss(cx) {
-    this.panel = null;
-    cx?.notify();
+  dismiss() {
+    closeOverlay(props().overlay);
   }
 
   // ---- the opener
@@ -340,7 +352,7 @@ export default class Tracker extends View {
   command(name, cx) {
     if (name === "focus") this.handle.focus();
     else if (VIEWS.some(([v]) => v === name)) this.show(name, cx);
-    else if (name === "settings" && this.project) this.panel = { kind: "settings", draft: draft(this.settings) };
+    else if (name === "settings" && this.project) this.openPanel("settings");
     else if (name === "refresh") this.refresh(cx);
     else if (name === "back") this.key({ key: "escape" }, cx);
     else if (name === "next" || name === "previous") this.key({ key: name === "next" ? "down" : "up" }, cx);
@@ -348,7 +360,6 @@ export default class Tracker extends View {
   }
 
   key(e, cx) {
-    if (this.panel) return void (e.key === "escape" && this.dismiss(cx));
     const at = { 1: "list", 2: "map", 3: "wall" }[e.key];
     if (at) return this.show(at, cx);
     if (e.key === "escape" && this.reading) return this.open(null, cx);
@@ -380,6 +391,7 @@ export default class Tracker extends View {
   render(_cx) {
     const c = colors();
     if (this.opening) return opener(this);
+    if (this.panel) return this.drawPanel();
     this.join();
     const root = column().id("root").relative().size_full().bg(c.surface).text_color(c.foreground).text_size(13)
       .on_size_change((size, cx) => {
@@ -391,14 +403,14 @@ export default class Tracker extends View {
     if (!this.size) return root;
     const { width, height } = this.size;
     return root.child(this.header(width)).when(this.problem && this.loaded, (e) => e.child(this.band()))
-      .child(div().id("body").flex_1().min_h(0).w_full().on_mouse_down("left", (_e, cx) => this.press(cx)).child(this.panel ? this.drawPanel() : this.body(width, height - 46)));
+      .child(div().id("body").flex_1().min_h(0).w_full().on_mouse_down("left", (_e, cx) => this.press(cx)).child(this.body(width, height - 46)));
   }
 
   // A floating window moves with any press that isn't stopped. Only the header should move it.
   press(cx) {
     if (!props()?.overlay) return;
     cx.stop_propagation();
-    if (!this.panel) this.handle.focus();
+    this.handle.focus();
   }
 
   header(width) {
@@ -443,8 +455,9 @@ export default class Tracker extends View {
   }
 
   drawPanel() {
-    const close = (cx) => this.dismiss(cx);
+    const close = () => this.dismiss();
     const { kind, plan, draft: d } = this.panel;
-    return sheet(kind === "settings" ? settings(this, d, close) : (kind === "confirm" ? confirm : handoff)(this, plan, close));
+    return sheet(this, kind === "settings" ? settings(this, d, close) : (kind === "confirm" ? confirm : handoff)(this, plan, close))
+      .track_focus(this.handle).on_key_down((e) => e.key === "escape" && close());
   }
 }
