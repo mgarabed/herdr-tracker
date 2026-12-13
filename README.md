@@ -1,4 +1,4 @@
-# Herdr Tracker
+# Beads Tracker
 
 A [beads](https://github.com/gastownhall/beads) board for the [Herdr](https://herdr.dev) desktop app. It shows what is
 being worked on, what is ready and what is waiting, next to the agents doing the work.

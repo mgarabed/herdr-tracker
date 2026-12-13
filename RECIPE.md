@@ -1,9 +1,9 @@
-# Herdr Tracker
+# Beads Tracker
 
 A board for a project that tracks its work in beads (`bd`). It lists the project's items, shows which have an agent on
 them and how that agent is doing, draws how items depend on each other, and starts an agent on an item.
 
-![Herdr Tracker](preview.png)
+![Beads Tracker](preview.png)
 
 ## What you see
 
