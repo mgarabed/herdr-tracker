@@ -1,0 +1,7 @@
+# written by Herdr next to every mod
+gpui-kit.d.ts
+herdr.d.ts
+jsconfig.json
+
+node_modules/
+.DS_Store

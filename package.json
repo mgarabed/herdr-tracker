@@ -1,0 +1,9 @@
+{
+  "name": "herdr-tracker",
+  "version": "0.1.0",
+  "description": "A beads board for the Herdr desktop app",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" }
+}

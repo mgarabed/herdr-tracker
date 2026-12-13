@@ -1,0 +1,168 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as m from "../mods/herdr-tracker/model.js";
+
+const item = (id, over = {}) => ({
+  id, title: `Title ${id}`, type: "task", priority: 2, status: "open", labels: [], parent: null,
+  created: "2026-01-01T00:00:00Z", closed: null, blockers: [], ...over,
+});
+const trees = [{ path: "/r", branch: "main" }, { path: "/r/.worktrees/app-1-login", branch: "app-1-login" }];
+const space = (tabs) => [{ id: "s", tabs: tabs.map(([id, name]) => ({ id, name, named: true })) }];
+
+test("settings: each bad field falls back on its own", () => {
+  const s = m.normalizeSettings({ target: "nope", confirm: false, command: "  ", labels: { you: "human" } });
+  assert.deepEqual(s, { ...m.DEFAULTS, confirm: false, labels: { ...m.DEFAULTS.labels, you: "human" } });
+  assert.deepEqual(m.normalizeSettings(null), m.DEFAULTS);
+});
+
+test("items: blockers and parent come from this item's own edges; odd ids are dropped", () => {
+  const [a, ...rest] = m.parseItems(JSON.stringify([
+    { id: "app-1", title: "A", priority: 0, status: "open", issue_type: "bug", dependencies: [
+      { issue_id: "app-1", depends_on_id: "app-2", type: "blocks" },
+      { issue_id: "app-1", depends_on_id: "app-3", type: "related" },
+      { issue_id: "app-1", depends_on_id: "app-9", type: "parent-child" },
+      { issue_id: "app-4", depends_on_id: "app-1", type: "blocks" }] },
+    { id: "--force", title: "B" },
+  ]));
+  assert.deepEqual([a.blockers, a.parent, a.priority, a.labels], [["app-2"], "app-9", 0, []]);
+  assert.equal(rest.length, 0);
+});
+
+test("ids match as whole words, longest first", () => {
+  const ids = ["app-1", "app-1.2", "app-12"];
+  assert.equal(m.itemIn("feat/app-1-login", ids), "app-1");
+  assert.equal(m.itemIn("APP-12-x", ids), "app-12");
+  assert.equal(m.itemIn("app-1.2-child", ids), "app-1.2");
+  assert.equal(m.itemIn("app-1.3-child", ids), null);
+  assert.equal(m.itemIn("myapp-1", ids), null);
+  assert.equal(m.itemIn(null, ids), null);
+});
+
+test("worktrees: bare and prunable ones are skipped", () => {
+  const text = "worktree /r\nHEAD a\nbranch refs/heads/main\n\nworktree /gone\nHEAD b\nprunable x\n\nworktree /r/w\nHEAD c\ndetached\n";
+  assert.deepEqual(m.parseWorktrees(text), [{ path: "/r", branch: "main" }, { path: "/r/w", branch: null }]);
+});
+
+test("a pane joins its item by folder, or by tab name before a worktree exists", () => {
+  const work = m.joinWork({
+    items: [item("app-1"), item("app-2"), item("app-3")], worktrees: trees,
+    panes: [
+      { pane: "p1", terminal: "t1", tab: "a", cwd: "/r/.worktrees/app-1-login/src" },
+      { pane: "p2", terminal: "t2", tab: "b", cwd: "/r" },
+      { pane: "p3", terminal: "t3", tab: "c", cwd: "/elsewhere" },
+    ],
+    agents: [{ pane: "p1", status: "working", since: 5 }],
+    spaces: space([["a", "x"], ["b", "app-2 Title"], ["c", "app-3 Title"]]),
+  });
+  assert.equal(work.get("app-1").pane.status, "working");
+  assert.equal(work.get("app-2").pane.terminal, "t2");
+  assert.equal(work.has("app-3"), false, "a tab in another project is not ours");
+});
+
+test("with several panes on an item, the most urgent agent wins", () => {
+  const panes = ["p1", "p2", "p3"].map((p) => ({ pane: p, terminal: p, tab: "a", cwd: trees[1].path }));
+  const work = m.joinWork({
+    items: [item("app-1")], worktrees: trees, panes, spaces: space([["a", "x"]]),
+    agents: [{ pane: "p1", status: "idle" }, { pane: "p3", status: "blocked" }],
+  });
+  assert.equal(work.get("app-1").pane.pane, "p3");
+});
+
+test("state: a person is needed before anything else; passed checks on a draft say nothing", () => {
+  const pull = (checks, draft = false) => ({ number: 1, checks, draft });
+  assert.equal(m.stateOf({ pane: { status: "blocked" }, pull: pull("failed") }).kind, "you");
+  assert.equal(m.stateOf({ pane: { status: "working" }, pull: pull("failed") }).kind, "fail");
+  assert.equal(m.stateOf({ pane: { status: "idle" }, pull: pull("passed") }).text, "Checks passed");
+  assert.equal(m.stateOf({ pane: { status: "idle" }, pull: pull("passed", true) }).text, "Idle");
+  assert.equal(m.stateOf(null).text, "No worktree or tab");
+});
+
+test("stages follow the worktree to the checks", () => {
+  assert.deepEqual(m.stagesOf(null), ["none", "none", "none", "none"]);
+  assert.deepEqual(m.stagesOf({ tree: {}, ahead: 2, pull: null }), ["done", "done", "none", "none"]);
+  assert.deepEqual(m.stagesOf({ tree: {}, ahead: 2, pull: { checks: "running" } }), ["done", "done", "done", "run"]);
+});
+
+test("pull requests: check runs and commit statuses both count", () => {
+  const of = (rollup) => m.parsePulls(JSON.stringify([{ headRefName: "b", number: 1, statusCheckRollup: rollup }])).get("b").checks;
+  assert.equal(of([]), null);
+  assert.equal(of([{ status: "COMPLETED", conclusion: "SUCCESS" }, { state: "SUCCESS" }]), "passed");
+  assert.equal(of([{ status: "IN_PROGRESS", conclusion: "" }, { state: "SUCCESS" }]), "running");
+  assert.equal(of([{ status: "IN_PROGRESS", conclusion: "" }, { state: "FAILURE" }]), "failed");
+});
+
+test("sections: bd decides what is ready; live work moves an item to In progress", () => {
+  const items = [
+    item("a", { priority: 3 }), item("b", { priority: 1 }), item("c", { blockers: ["a"] }), item("d", { blockers: ["z"] }),
+    item("e", { status: "in_progress" }), item("f"), item("z", { status: "closed" }), item("g", { type: "epic" }),
+  ];
+  const s = m.sections(items, new Set(["a", "b", "f", "g"]), new Map([["f", { tree: {}, pane: { status: "blocked" } }]]));
+  const ids = (k) => s[k].map((i) => i.id);
+  assert.deepEqual([ids("progress"), ids("ready"), ids("waiting"), ids("later")], [["f", "e"], ["b", "a"], ["c"], ["d"]]);
+  assert.deepEqual(s.waiting[0].waits, ["a"]);
+});
+
+test("burn-up: running totals up to today", () => {
+  const rows = m.burnup([item("a"), item("b", { created: "2026-01-02T10:00:00Z", status: "closed", closed: "2026-01-03T01:00:00Z" })], Date.parse("2026-01-04T12:00:00Z"));
+  assert.deepEqual(rows.map((r) => [r.created, r.closed]), [[1, 0], [2, 0], [2, 1], [2, 1]]);
+  assert.deepEqual(m.burnup([], 0), []);
+});
+
+test("map: columns are steps to go, unlinked items are only counted", () => {
+  const map = m.layoutMap([item("a"), item("b", { blockers: ["a"] }), item("c", { blockers: ["b", "a"] }), item("lone"), item("old", { status: "closed" })]);
+  assert.deepEqual(Object.fromEntries(map.nodes.map((n) => [n.id, n.x])), { a: 0, b: 1, c: 2 });
+  assert.deepEqual([map.columns, map.rest, map.edges.length], [3, 1, 3]);
+});
+
+test("map: a folded epic stands in for its items", () => {
+  const items = [item("e", { type: "epic" }), item("a", { parent: "e" }), item("b", { parent: "e", blockers: ["a"] }), item("c", { blockers: ["b"] })];
+  const open = m.layoutMap(items);
+  assert.deepEqual(open.lanes.map((l) => [l.id, l.w, l.folded]), [["e", 2, false]]);
+  const folded = m.layoutMap(items, new Set(["e"]));
+  assert.deepEqual(folded.nodes.map((n) => n.id), ["c"]);
+  assert.deepEqual(folded.edges, [{ from: "e", to: "c" }]);
+  assert.equal(folded.rest, 0);
+});
+
+test("map: links into and out of a folded epic run left to right", () => {
+  const items = [
+    item("e", { type: "epic" }), item("a", { parent: "e" }), item("b", { parent: "e", blockers: ["a", "x"] }),
+    item("x"), item("y", { blockers: ["a"] }),
+  ];
+  const map = m.layoutMap(items, new Set(["e"]));
+  const x = new Map([...map.nodes, ...map.lanes].map((n) => [n.id, n.x]));
+  assert.equal(map.edges.length, 2);
+  for (const e of map.edges) assert.ok(x.get(e.from) < x.get(e.to), `${e.from} -> ${e.to}`);
+});
+
+test("map: nodes never share a cell, and a loop in the data ends", () => {
+  const items = Array.from({ length: 60 }, (_, i) => item(`n${i}`, { blockers: i ? [`n${Math.floor(i / 3)}`] : ["n59"] }));
+  const cells = m.layoutMap(items).nodes.map((n) => `${n.x},${n.y}`);
+  assert.equal(new Set(cells).size, 60);
+});
+
+test("trace follows both directions but not siblings", () => {
+  const edges = [{ from: "a", to: "b" }, { from: "b", to: "c" }, { from: "a", to: "d" }];
+  assert.deepEqual([...m.trace(edges, "b")].sort(), ["a", "b", "c"]);
+});
+
+test("build: the prompt is one argument, whatever the title holds", () => {
+  const s = { ...m.DEFAULTS, command: "agent --model 'big one'", prompt: "Do {id}: {title}" };
+  const p = m.buildPlan(item("app-1", { title: "it's $(rm) $& done" }), s, "/my repo");
+  assert.deepEqual(p.argv, ["agent", "--model", "big one", "Do app-1: it's $(rm) $& done"]);
+  assert.equal(p.line, `cd '/my repo' && agent --model 'big one' 'Do app-1: it'\\''s $(rm) $& done'`);
+  assert.ok(p.name.startsWith("app-1 "));
+});
+
+test("idle agent: in the main checkout and not on an item", () => {
+  const agents = [{ pane: "p0", status: "working" }, { pane: "p1", status: "idle" }, { pane: "p2", status: "idle" }, { pane: "p3", status: "idle" }];
+  const panes = [{ pane: "p0", cwd: "/r" }, { pane: "p1", cwd: "/r/w" }, { pane: "p2", cwd: "/r" }, { pane: "p3", cwd: "/r" }];
+  assert.equal(m.idleAgent({ agents, panes, work: new Map([["x", { pane: { pane: "p2" } }]]), main: "/r" }).pane, "p3");
+});
+
+test("words", () => {
+  assert.equal(m.dayName(Date.parse("2026-01-09T00:00:00Z") / 86400000), "9 Jan");
+  assert.deepEqual([m.ago(null, 0), m.ago(1, 30000), m.ago(1, 300001), m.ago(1, 7200001), m.ago(1, 172800001)], ["", "now", "5m", "2h", "2d"]);
+  assert.deepEqual(m.screenLines("a\n\x1b[31mb\x1b[0m  \nc\n\n \n", 2), ["b", "c"]);
+  assert.equal(m.bdProblem("Error: no beads database found\nHint").kind, "no-beads");
+});

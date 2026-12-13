@@ -1,0 +1,418 @@
+// Everything here is plain data in, plain data out: no Herdr, no I/O. test/model.test.js runs it in Node.
+
+export const DEFAULTS = {
+  target: "tab", // what Build does: "tab" (new tab), "idle" (an idle agent in this project, else a new tab), "copy"
+  confirm: true,
+  command: "claude",
+  prompt: "Work on beads item {id}. Run `bd show {id}` to read it, then work in a git worktree on a branch that starts with {id}.",
+  labels: { build: "build", shape: "shape", you: "you" },
+  github: true,
+};
+export const TARGETS = ["tab", "idle", "copy"];
+export const HINTS = ["build", "shape", "you"];
+
+// Settings come from a file people can edit, so every field is checked on its own.
+export function normalizeSettings(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const text = (v, fallback) => (typeof v === "string" && v.trim() ? v.trim() : fallback);
+  const bool = (v, fallback) => (typeof v === "boolean" ? v : fallback);
+  const labels = r.labels && typeof r.labels === "object" ? r.labels : {};
+  return {
+    target: TARGETS.includes(r.target) ? r.target : DEFAULTS.target,
+    confirm: bool(r.confirm, DEFAULTS.confirm),
+    command: text(r.command, DEFAULTS.command),
+    prompt: text(r.prompt, DEFAULTS.prompt),
+    labels: Object.fromEntries(HINTS.map((h) => [h, text(labels[h], DEFAULTS.labels[h])])),
+    github: bool(r.github, DEFAULTS.github),
+  };
+}
+
+// ---- beads
+
+const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const BLOCKING = new Set(["blocks", "conditional-blocks", "waits-for"]);
+
+export function parseItems(text) {
+  const rows = JSON.parse(text);
+  if (!Array.isArray(rows)) throw new Error("bd did not return a list.");
+  return rows
+    .filter((r) => r && typeof r.id === "string" && ID.test(r.id))
+    .map((r) => {
+      const deps = Array.isArray(r.dependencies) ? r.dependencies : [];
+      return {
+        id: r.id,
+        title: String(r.title ?? ""),
+        type: String(r.issue_type ?? "task"),
+        priority: Number.isInteger(r.priority) ? r.priority : 2,
+        status: String(r.status ?? "open"),
+        labels: Array.isArray(r.labels) ? r.labels.map(String) : [],
+        parent: r.parent || deps.find((d) => d.type === "parent-child" && d.issue_id === r.id)?.depends_on_id || null,
+        created: r.created_at ?? null,
+        closed: r.closed_at ?? null,
+        blockers: deps.filter((d) => BLOCKING.has(d.type) && d.issue_id === r.id).map((d) => d.depends_on_id),
+      };
+    });
+}
+
+export function parseIds(text) {
+  const rows = JSON.parse(text);
+  return new Set(Array.isArray(rows) ? rows.map((r) => r?.id).filter(Boolean) : []);
+}
+
+export function hintOf(item, labels) {
+  return HINTS.find((h) => item.labels.includes(labels[h])) ?? null;
+}
+
+// ---- git
+
+export function parseWorktrees(text) {
+  return text
+    .split(/\n\n+/)
+    .map((block) => {
+      const lines = block.split("\n");
+      const path = lines.find((l) => l.startsWith("worktree "))?.slice(9);
+      const branch = lines.find((l) => l.startsWith("branch "))?.slice(7).replace(/^refs\/heads\//, "") ?? null;
+      return path && !lines.some((l) => l === "bare" || l.startsWith("prunable")) ? { path, branch } : null;
+    })
+    .filter(Boolean);
+}
+
+// The item a branch, folder or tab name is about. An id must stand alone, so "app-1" is not in "app-12" or "app-1.2".
+// The longest id wins.
+export function itemIn(text, ids) {
+  const s = String(text ?? "").toLowerCase();
+  let best = null;
+  for (const id of ids) {
+    if (best && id.length <= best.length) continue;
+    const needle = id.toLowerCase();
+    for (let i = s.indexOf(needle); i >= 0; i = s.indexOf(needle, i + 1)) {
+      const before = s[i - 1] ?? "";
+      const after = s.slice(i + needle.length);
+      if (!/[a-z0-9.]/.test(before) && !/^(?:[a-z0-9]|\.[a-z0-9])/.test(after)) {
+        best = id;
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+export const within = (path, folder) => Boolean(path) && (path === folder || path.startsWith(`${folder}/`));
+export const basename = (path) => String(path ?? "").split("/").filter(Boolean).pop() ?? "";
+
+// ---- pull requests (`gh pr list --json …`)
+
+export function parsePulls(text) {
+  const rows = JSON.parse(text);
+  return new Map(
+    (Array.isArray(rows) ? rows : []).map((p) => [
+      p.headRefName,
+      { number: p.number, url: p.url, draft: Boolean(p.isDraft), checks: checksOf(p.statusCheckRollup) },
+    ]),
+  );
+}
+
+function checksOf(rollup) {
+  const all = Array.isArray(rollup) ? rollup : [];
+  if (!all.length) return null;
+  const word = (c) => String(c.conclusion || c.state || c.status || "").toUpperCase();
+  if (all.some((c) => ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(word(c)))) return "failed";
+  return all.every((c) => ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(word(c))) ? "passed" : "running";
+}
+
+// ---- what is being worked on
+
+const URGENCY = ["blocked", "working", "done", "idle"];
+
+// Joins items to worktrees, panes and agents. Nothing is stored: a pane belongs to an item when its live folder is in the
+// item's worktree, or when its tab is named after the item (a tab opened before the worktree exists).
+export function joinWork({ items, worktrees, panes = [], agents = [], spaces = [], pulls = new Map(), ahead = new Map() }) {
+  const main = worktrees[0]?.path ?? null;
+  const ids = items.map((i) => i.id);
+  const trees = new Map();
+  for (const w of worktrees.slice(1)) {
+    const id = itemIn(w.branch, ids) ?? itemIn(basename(w.path), ids);
+    if (id && !trees.has(id)) trees.set(id, w);
+  }
+  const tabs = new Map(spaces.flatMap((s) => s.tabs.map((t) => [t.id, { ...t, space: s }])));
+  const byPane = new Map(agents.map((a) => [a.pane, a]));
+  const work = new Map();
+  for (const p of panes) {
+    if (!p.terminal) continue;
+    const tree = worktrees.slice(1).filter((w) => within(p.cwd, w.path)).sort((a, b) => b.path.length - a.path.length)[0];
+    const tab = tabs.get(p.tab);
+    const id = tree
+      ? [...trees].find(([, w]) => w === tree)?.[0] ?? null
+      : within(p.cwd, main) && tab?.named ? itemIn(tab.name, ids) : null;
+    if (!id) continue;
+    const agent = byPane.get(p.pane) ?? null;
+    const rank = agent ? URGENCY.indexOf(agent.status) : -1;
+    const entry = { pane: p.pane, terminal: p.terminal, tab: p.tab, name: tab?.name ?? "", status: agent?.status ?? null, since: agent?.since ?? null };
+    const held = work.get(id);
+    const heldRank = held?.status ? URGENCY.indexOf(held.status) : -1;
+    if (!held || (rank >= 0 && (heldRank < 0 || rank < heldRank))) work.set(id, entry);
+  }
+  const out = new Map();
+  for (const id of new Set([...trees.keys(), ...work.keys()])) {
+    const tree = trees.get(id) ?? null;
+    out.set(id, {
+      tree, pane: work.get(id) ?? null, ahead: tree?.branch ? ahead.get(tree.branch) ?? 0 : 0,
+      pull: tree?.branch ? pulls.get(tree.branch) ?? null : null,
+    });
+  }
+  return out;
+}
+
+export const STAGES = ["worktree", "commits", "pull request", "checks"];
+
+// One state per stage: done, run, fail or none.
+export function stagesOf(w) {
+  const checks = { passed: "done", failed: "fail", running: "run" }[w?.pull?.checks] ?? "none";
+  return [w?.tree ? "done" : "none", w?.ahead || w?.pull ? "done" : "none", w?.pull ? "done" : "none", checks];
+}
+
+// What to say about an item in progress, most urgent first. "Blocked" is never used: Herdr means a person is needed, beads
+// means another item is.
+export function stateOf(w) {
+  const agent = w?.pane?.status;
+  const since = w?.pane?.since ?? null;
+  if (agent === "blocked") return { kind: "you", text: "Needs you", since };
+  if (w?.pull?.checks === "failed") return { kind: "fail", text: "Checks failed", since: null };
+  if (agent === "working") return { kind: "run", text: "Working", since };
+  if (w?.pull?.checks === "passed" && !w.pull.draft) return { kind: "done", text: "Checks passed", since: null };
+  if (agent === "done") return { kind: "done", text: "Finished", since };
+  if (agent === "idle") return { kind: "idle", text: "Idle", since };
+  if (w?.pane) return { kind: "idle", text: "Tab open, no agent", since: null };
+  return { kind: "idle", text: w?.tree ? "No tab open" : "No worktree or tab", since: null };
+}
+const KINDS = ["you", "fail", "run", "done", "idle"];
+
+// The board's sections. `ready` is bd's own answer, so its rules (gates, deferrals) are not repeated here.
+export function sections(items, ready, work) {
+  const open = new Map(items.filter((i) => i.status !== "closed").map((i) => [i.id, i]));
+  const order = (a, b) => a.priority - b.priority || String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id);
+  const out = { progress: [], ready: [], waiting: [], later: [] };
+  for (const i of [...open.values()].sort(order)) {
+    const waits = i.blockers.filter((b) => open.has(b));
+    const row = { ...i, waits, work: work.get(i.id) ?? null };
+    if (i.status === "in_progress" || row.work) out.progress.push({ ...row, state: stateOf(row.work) });
+    else if (i.type === "epic") continue; // shown on the map, as the box around its items
+    else if (ready.has(i.id)) out.ready.push(row);
+    else if (waits.length || i.status === "blocked") out.waiting.push(row);
+    else out.later.push(row);
+  }
+  out.progress.sort((a, b) => KINDS.indexOf(a.state.kind) - KINDS.indexOf(b.state.kind) || order(a, b));
+  return out;
+}
+
+// Items created and closed, as running totals per day, for the last `days` days with any history.
+export function burnup(items, now, days = 30) {
+  const day = (iso) => Math.floor(Date.parse(iso) / 86400000);
+  const last = Math.floor(now / 86400000);
+  const created = items.map((i) => day(i.created)).filter(Number.isFinite);
+  if (!created.length) return [];
+  const closed = items.filter((i) => i.status === "closed").map((i) => day(i.closed)).filter(Number.isFinite);
+  const first = Math.max(Math.min(...created), last - days + 1);
+  return Array.from({ length: Math.max(1, last - first + 1) }, (_, n) => ({
+    day: first + n,
+    created: created.filter((d) => d <= first + n).length,
+    closed: closed.filter((d) => d <= first + n).length,
+  }));
+}
+
+// ---- the map
+
+// Columns are steps away from being able to start; lanes are epics (a box that folds) or groups of linked items.
+// Units are cells; the view turns them into pixels.
+export function layoutMap(items, folded = new Set()) {
+  const open = new Map(items.filter((i) => i.status !== "closed").map((i) => [i.id, i]));
+  const isEpic = (id) => open.get(id)?.type === "epic";
+  const epicOf = (id) => {
+    let top = null;
+    const seen = new Set();
+    for (let p = open.get(id)?.parent; p && open.has(p) && !seen.has(p); p = open.get(p).parent) {
+      seen.add(p);
+      if (isEpic(p)) top = p;
+    }
+    return top;
+  };
+  const lanesOf = new Map();
+  for (const id of open.keys()) {
+    const e = epicOf(id);
+    if (e) lanesOf.set(e, [...(lanesOf.get(e) ?? []), id]);
+  }
+  const edges = [];
+  for (const i of open.values()) for (const b of i.blockers) if (open.has(b) && b !== i.id) edges.push([b, i.id]);
+
+  // Steps to go. A folded epic counts as one item, so its links still run left to right.
+  const inside = (id) => (folded.has(id) && lanesOf.has(id) ? id : folded.has(epicOf(id)) ? epicOf(id) : id);
+  const depths = new Map();
+  const depth = (of, path = new Set()) => {
+    const id = inside(of);
+    if (depths.has(id)) return depths.get(id);
+    if (path.has(id)) return 0; // a loop in the data must not hang the board
+    path.add(id);
+    const kids = lanesOf.get(id) ?? [];
+    const whole = folded.has(id) ? [id, ...kids] : [id];
+    const before = whole.flatMap((i) => open.get(i).blockers).filter((x) => open.has(x) && inside(x) !== id);
+    const d = Math.max(0, ...(folded.has(id) ? [] : kids.map((k) => depth(k, path))), ...before.map((x) => depth(x, path) + 1));
+    path.delete(id);
+    depths.set(id, d);
+    return d;
+  };
+  for (const id of open.keys()) depth(id);
+
+  // Items in no epic: one lane per group of linked items, biggest first.
+  const linked = new Map();
+  const loose = (id) => !epicOf(id) && !lanesOf.has(id);
+  for (const [a, b] of edges) {
+    linked.set(a, [...(linked.get(a) ?? []), b]);
+    linked.set(b, [...(linked.get(b) ?? []), a]);
+  }
+  const groups = [];
+  const seen = new Set();
+  for (const id of open.keys()) {
+    if (!loose(id) || !linked.has(id) || seen.has(id)) continue;
+    const group = [];
+    const todo = [id];
+    seen.add(id);
+    while (todo.length) {
+      const n = todo.pop();
+      group.push(n);
+      for (const m of linked.get(n) ?? []) if (loose(m) && !seen.has(m)) seen.add(m), todo.push(m);
+    }
+    groups.push(group);
+  }
+  groups.sort((a, b) => b.length - a.length);
+
+  const rank = (id) => open.get(id).priority;
+  const epics = [...lanesOf].sort(([a], [b]) => Math.min(...lanesOf.get(a).map((i) => depth(i))) - Math.min(...lanesOf.get(b).map((i) => depth(i))) || rank(a) - rank(b));
+  const nodes = new Map();
+  const lanes = [];
+  let top = 0;
+  const place = (ids, epic) => {
+    const start = top;
+    const cols = new Map();
+    for (const id of ids.filter((i) => !lanesOf.has(i))) cols.set(depth(id), [...(cols.get(depth(id)) ?? []), id]);
+    const keys = [...cols.keys()].sort((a, b) => a - b);
+    const height = Math.max(1, ...keys.map((k) => cols.get(k).length));
+    const head = epic ? 0.55 : 0; // room for the epic's name
+    for (const k of keys) {
+      const at = (id) => {
+        const ys = open.get(id).blockers.filter((b) => nodes.has(b)).map((b) => nodes.get(b).y);
+        return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : Infinity;
+      };
+      const col = cols.get(k).map((id) => [id, at(id)]);
+      col.sort((a, b) => (a[1] === b[1] ? 0 : a[1] - b[1]) || rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
+      col.forEach(([id], n) => nodes.set(id, { id, x: k, y: start + head + (height - col.length) / 2 + n }));
+    }
+    if (epic) lanes.push({ id: epic, x: keys[0] ?? depth(epic), w: keys.length ? keys[keys.length - 1] - keys[0] + 1 : 1, y: start, h: head + height, folded: false });
+    top = start + head + height + 0.5;
+  };
+  for (const [epic, ids] of epics) {
+    if (!folded.has(epic)) {
+      place(ids, epic);
+      continue;
+    }
+    lanes.push({ id: epic, x: depth(epic), w: 1, y: top, h: 1, folded: true });
+    top += 1.5;
+  }
+  for (const g of groups) place(g, null);
+
+  // An end inside a folded epic, or an epic itself, is the epic's box.
+  const end = (id) => (nodes.has(id) ? id : lanesOf.has(id) ? id : epicOf(id));
+  const drawn = new Map();
+  for (const [a, b] of edges) {
+    const [from, to] = [end(a), end(b)];
+    if (from && to && from !== to) drawn.set(`${from} ${to}`, { from, to });
+  }
+  const shown = new Set([...nodes.keys(), ...[...lanesOf].flat(2)]);
+  return {
+    nodes: [...nodes.values()], lanes, edges: [...drawn.values()], height: top, columns: 1 + Math.max(0, ...[...nodes.values()].map((n) => n.x), ...lanes.map((l) => l.x)),
+    rest: [...open.keys()].filter((id) => !shown.has(id)).length,
+  };
+}
+
+// Everything that leads to an item and everything it leads to.
+export function trace(edges, id) {
+  const out = new Set([id]);
+  const walk = (from, to) => {
+    const todo = [id];
+    const seen = new Set(todo);
+    while (todo.length) {
+      const n = todo.pop();
+      for (const e of edges) if (e[from] === n && !seen.has(e[to])) seen.add(e[to]), out.add(e[to]), todo.push(e[to]);
+    }
+  };
+  walk("to", "from");
+  walk("from", "to");
+  return out;
+}
+
+// ---- build
+
+// Splits a command the way people expect ("a 'b c'"), with no shell involved.
+export function splitCommand(text) {
+  const out = [];
+  let word = null;
+  let quote = null;
+  for (const c of String(text)) {
+    if (quote) {
+      if (c === quote) quote = null;
+      else word += c;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      word ??= "";
+    } else if (/\s/.test(c)) {
+      if (word !== null) out.push(word);
+      word = null;
+    } else word = (word ?? "") + c;
+  }
+  if (word !== null) out.push(word);
+  return out;
+}
+
+export function buildPlan(item, settings, folder) {
+  const prompt = settings.prompt.replaceAll("{id}", item.id).replaceAll("{title}", () => item.title);
+  const argv = [...splitCommand(settings.command), prompt];
+  const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
+  const command = argv.map(quote).join(" ");
+  return { name: `${item.id} ${item.title}`.slice(0, 60).trim(), folder, argv, prompt, command, line: `cd ${quote(folder)} && ${command}` };
+}
+
+// An idle agent in the main checkout that isn't already on an item. Not a finished one: its answer is still unread.
+export function idleAgent({ agents, panes, work, main }) {
+  const busy = new Set([...work.values()].map((w) => w.pane?.pane).filter(Boolean));
+  return agents.find((a) => a.status === "idle" && !busy.has(a.pane) && panes.find((p) => p.pane === a.pane)?.cwd === main) ?? null;
+}
+
+// ---- words
+
+export function ago(since, now) {
+  if (!since) return "";
+  const m = Math.max(0, Math.floor((now - since) / 60000));
+  if (m < 1) return "now";
+  return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// A day number from burnup. By hand: the app's toLocaleDateString ignores its options.
+export function dayName(day) {
+  const d = new Date(day * 86400000);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+}
+
+// The last lines of a terminal's screen, without trailing blank ones.
+export function screenLines(text, count) {
+  const lines = String(text).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").split("\n").map((l) => l.trimEnd());
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  return lines.slice(-count);
+}
+
+// Why bd failed, for a person.
+export function bdProblem(stderr) {
+  const s = String(stderr ?? "").trim();
+  if (/no beads database/i.test(s)) return { kind: "no-beads", text: "No beads database here. Run `bd init` in the project to start one." };
+  if (/unknown flag/i.test(s)) return { kind: "old-bd", text: "This version of bd is too old for the board. Update bd and try again." };
+  return { kind: "error", text: s.split("\n")[0] || "bd failed without saying why." };
+}

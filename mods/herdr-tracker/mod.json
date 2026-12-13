@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "focusable": true,
+  "overlay": { "width": 440, "height": 270 },
+  "palette": [
+    { "title": "Beads board", "command": "mod.open", "args": { "name": "herdr-tracker" }, "words": "tracker tasks issues bd map wall" }
+  ]
+}
