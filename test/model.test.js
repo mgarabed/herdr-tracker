@@ -105,11 +105,56 @@ test("stages follow the worktree to the checks", () => {
 });
 
 test("pull requests: check runs and commit statuses both count", () => {
-  const of = (rollup) => m.parsePulls(JSON.stringify([{ headRefName: "b", number: 1, statusCheckRollup: rollup }])).get("b").checks;
+  const of = (rollup) => m.parsePulls(JSON.stringify([{ url: "https://github.com/o/r/pull/1", headRefName: "b", number: 1, statusCheckRollup: rollup }]))[0].checks;
   assert.equal(of([]), null);
   assert.equal(of([{ status: "COMPLETED", conclusion: "SUCCESS" }, { state: "SUCCESS" }]), "passed");
   assert.equal(of([{ status: "IN_PROGRESS", conclusion: "" }, { state: "SUCCESS" }]), "running");
   assert.equal(of([{ status: "IN_PROGRESS", conclusion: "" }, { state: "FAILURE" }]), "failed");
+});
+
+const url = (n) => `https://github.com/o/r/pull/${n}`;
+const pull = (number, branch, state = "open", over = {}) => ({ key: url(number), number, url: url(number), branch, state, draft: false, checks: null, ...over });
+const pullFor = (it, pulls, worktrees = [trees[0]], others = []) => m.joinWork({ items: [it, ...others], worktrees, pulls }).get(it.id)?.pull?.number;
+const busy = (over) => item("app-1", { status: "in_progress", ...over });
+
+test("pr_url: only a web link to a pull request is kept, in one spelling", () => {
+  const of = (pr_url) => m.parseItems(JSON.stringify([{ id: "a", metadata: { pr_url } }]))[0].link;
+  for (const s of [url(7), `${url(7)}/files?w=1#x`, " https://GitHub.com/O/r/pull/7/ "]) assert.equal(of(s), url(7));
+  for (const s of ["--web", "7", "http://github.com/o/r/pull/7", "file:///o/r/pull/7", "javascript:alert(1)", "https://u:p@github.com/o/r/pull/7",
+    "https://github.com/o/r/issues/7", "https://github.com/o/r/pull/7x", `${url(7)} --web`, `x ${url(7)}`, 7, null, {}]) assert.equal(of(s), null, String(s));
+  assert.equal(m.parseItems('[{"id":"a"}]')[0].link, null);
+});
+
+test("pull requests: found by id in the branch, with or without a worktree", () => {
+  const merged = [pull(3, "app-1-login", "merged")];
+  assert.equal(pullFor(busy(), merged), 3);
+  assert.equal(pullFor(busy(), merged, trees), 3);
+  assert.equal(pullFor(busy(), [pull(4, "app-1.2-child", "merged"), pull(5, "app-12-x")], trees, [item("app-1.2")]), undefined);
+  assert.equal(pullFor(busy(), [pull(6, "odd")], [trees[0], { path: "/w/app-1", branch: "odd" }]), 6);
+});
+
+test("pull requests: an open one wins, then the newest; pr_url comes first", () => {
+  const b = "app-1-login";
+  assert.equal(pullFor(busy(), [pull(9, b, "merged"), pull(4, b), pull(5, b)]), 5);
+  assert.equal(pullFor(busy(), [pull(2, b, "merged"), pull(9, b, "merged")]), 9);
+  assert.equal(pullFor(busy({ link: url(2) }), [pull(2, "other"), pull(9, b)]), 2);
+  assert.equal(pullFor(busy({ link: url(2) }), [pull(2, "other", "merged"), pull(9, b, "merged")]), 2);
+  assert.equal(pullFor(busy({ link: url(2) }), [pull(2, "other", "merged"), pull(9, b)]), 9, "a newer open one");
+  assert.equal(pullFor(busy({ link: url(2) }), [pull(9, b)]), 9, "a link that can't be read");
+});
+
+test("an old merge doesn't move a ready item to In progress", () => {
+  const items = [item("app-1")];
+  const work = m.joinWork({ items, worktrees: [trees[0]], pulls: [pull(3, "app-1-login", "merged")] });
+  assert.equal(m.sections(items, new Set(["app-1"]), work).ready.length, 1);
+});
+
+test("merged: says so and keeps its dots, after an agent that needs you or is working", () => {
+  const w = (status, checks = null) => ({ tree: null, ahead: 0, pane: status && { status }, pull: pull(1, "b", "merged", { checks }) });
+  const says = (...a) => m.stateOf(w(...a)).text;
+  assert.deepEqual([says("blocked"), says("working"), says("done"), says("idle"), says(null)], ["Needs you", "Working", "Merged", "Merged", "Merged"]);
+  assert.equal(says("idle", "failed"), "Merged");
+  assert.deepEqual(m.stagesOf(w(null)), ["done", "done", "done", "done"]);
 });
 
 test("sections: bd decides what is ready; live work moves an item to In progress", () => {
