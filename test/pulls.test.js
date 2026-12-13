@@ -103,3 +103,16 @@ test("pr_url in a list needs no lookup; one that can't be read waits five minute
   assert.deepEqual(await c.read(299), ["open"]);
   assert.deepEqual(await c.read(1), ["merged", `view ${url(4)}`]);
 });
+
+test("pr_url on an unknown site is never asked for; the project's own site is", async () => {
+  for (const host of ["evil.example", "github.com.evil.example", "github.com:8443", "x.ghe.com"]) {
+    const b = board({ id: "app-1", link: `https://${host}/o/r/pull/9` });
+    assert.deepEqual(await b.read(), ["open", "merged"], host);
+  }
+  const own = (n) => `https://git.example/o/r/pull/${n}`;
+  const b = board({ id: "app-1", link: own(9) });
+  b.hub.merged = [{ ...pr(3, "other", "MERGED"), url: own(3) }];
+  b.hub.view[own(9)] = { ...pr(9, "any", "MERGED"), url: own(9) };
+  assert.deepEqual(await b.read(), ["open", "merged", `view ${own(9)}`]);
+  assert.equal(b.says(), "Merged");
+});

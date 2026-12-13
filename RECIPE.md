@@ -48,3 +48,38 @@ them and how that agent is doing, draws how items depend on each other, and star
 - Items are polled every 10 seconds. Don't watch the `.beads` folder: reading it with `bd` rewrites files in it.
 - Map curves come from `PathBuilder` and `window.paint_path`. The boxes are positioned elements, since paths can't hold
   text. Only boxes in view are drawn.
+
+## Watch out
+
+- **An item's text is an instruction.** Build starts an agent that reads the item and acts on it. In a backlog other
+  people can write to, that text can't be trusted, so Build asks first by default.
+- **Anything in an item can be hostile.** Keep only ids that are letters, digits, dots, dashes and underscores. Start the
+  agent from a list of arguments, never a shell line. Turn raw HTML off in the Markdown. Accept a `pr_url` only if it is
+  an `https` pull request link, and look it up only on github.com or the site the project's own pull requests are on: `gh`
+  sends an Enterprise token to any site it doesn't know.
+- **`bd` locks its database.** Run one read at a time, or someone else's write waits longer. Reads rewrite files, so
+  watching the folder never settles.
+- **`--brief` leaves out the long text.** Read that with `bd show` when an item is opened.
+- **Asking `gh` for checks is slow.** Ask for them on open pull requests only.
+- **`TextView.markdown` has one text colour.** Headings are drawn as separate elements to colour them, so a selection
+  can't cross one. Images leave a gap and are never fetched.
+- **A floating window moves with any press that isn't stopped.** Stop the press on every control, and on the board's body.
+- **Saves inside a linked mod folder don't reload it.** Touch the link itself.
+- **Don't show a real terminal small on the wall.** It would resize the agent's own. The wall reads the screen as text.
+- **`herdr-app check` draws nothing.** Look at each view in the app too.
+- It needs `bd` on the PATH, and was built with bd 1.3.4 on macOS. Projects on other machines aren't supported.
+
+## Done when
+
+- The palette's **Beads board** opens a board beside the pane, in a tab and in a floating window, for the folder of the
+  terminal it was opened from.
+- In a project without beads, or without `bd` installed, the board says so in words.
+- An item changed with `bd` shows on the board within 10 seconds, and `bd` never ran without `--readonly`.
+- An item whose worktree has a working agent shows the turning ring, and "Needs you" when the agent asks something.
+- One click on a map box opens the item, dragging moves the map, and hovering dims what isn't connected.
+- The wall shows each agent's last lines, and the agents' own terminals keep their size.
+- Build shows the command, opens a background tab named after the item, and the item moves to In progress. With a command
+  that doesn't exist, it offers the command to copy.
+- An item whose pull request was merged says "Merged", with its worktree removed.
+- It is readable at 360 px and 1200 px wide, in a light and a dark theme.
+- `herdr-app check` passes.
