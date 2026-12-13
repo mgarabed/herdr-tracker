@@ -43,6 +43,23 @@ The board keeps no record of tabs. It compares what Herdr, git and beads report:
 
 The four dots on each item in progress are worktree, commits, pull request and checks.
 
+## How it finds an item's pull request
+
+1. The link in the item's `pr_url` metadata, when there is one. It must be an `https` link to a pull request; anything
+   else is ignored.
+2. Otherwise, a pull request whose branch name contains the item's id, or whose branch is checked out in the item's
+   worktree. The worktree can be gone.
+
+An open pull request wins over a merged one, even one `pr_url` names. Then the newest wins. One closed without merging
+doesn't count.
+
+```sh
+bd update app-12 --set-metadata pr_url=https://github.com/you/app/pull/34
+```
+
+After the merge, an item still in progress says "Merged", keeps its link and has all four dots filled. It doesn't say the
+item is complete, because only you or your agent know that. Close it with `bd close`.
+
 ## Hints
 
 Give an item one of these beads labels to show what it needs next:
@@ -85,8 +102,13 @@ Mods are trusted code, so here is everything this one does:
 
 - `bd list`, `bd ready` and `bd show`, always with `--readonly`. It never changes your items.
 - `git worktree list` and `git rev-list`.
-- `gh pr list`, at most once a minute, only when an item has a worktree. This is the only network access, and you can
-  turn it off in the settings.
+- `gh`, only when an item has a worktree or is in progress. This is the only network access, and you can turn all of it off
+  in the settings:
+  - `gh pr list` for open pull requests and their checks, at most once a minute.
+  - `gh pr list --state merged` for the latest 100 merged ones, when an item in progress has no pull request, at most
+    every five minutes, and straight away when an item's pull request leaves the open list.
+  - `gh pr view <link>` for a `pr_url` that is in neither list. It asks the site the link names, at most once a minute
+    while that pull request is open, every five minutes if it is closed or can't be read, and never again once merged.
 - `hc read` for the wall, and `hc send` when Build uses an idle agent.
 - Your agent command, when you press Build. It is started directly, not through a shell.
 
@@ -107,8 +129,9 @@ npm test
 herdr-app check mods/herdr-tracker
 ```
 
-`model.js` holds the logic and runs in Node. The other files draw it. `herdr-app check` doesn't lay anything out, so also
-look at your change in the app. A separate home and session keeps that away from your own window:
+`model.js` holds the logic and `pulls.js` decides when to ask GitHub; both run in Node. The other files draw it.
+`herdr-app check` doesn't lay anything out, so also look at your change in the app. A separate home and session keeps that
+away from your own window:
 
 ```sh
 HERDR_APP_HOME=/tmp/herdr-dev HC_SESSION=dev /Applications/Herdr.app/Contents/MacOS/Herdr

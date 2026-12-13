@@ -59,6 +59,7 @@ export function parseItems(text) {
         parent: r.parent || deps.find((d) => d.type === "parent-child" && d.issue_id === r.id)?.depends_on_id || null,
         created: r.created_at ?? null,
         closed: r.closed_at ?? null,
+        link: prLink(r.metadata?.pr_url),
         blockers: deps.filter((d) => BLOCKING.has(d.type) && d.issue_id === r.id).map((d) => d.depends_on_id),
       };
     });
@@ -110,16 +111,31 @@ export function itemIn(text, ids) {
 export const within = (path, folder) => Boolean(path) && (path === folder || path.startsWith(`${folder}/`));
 export const basename = (path) => String(path ?? "").split("/").filter(Boolean).pop() ?? "";
 
-// ---- pull requests (`gh pr list --json …`)
+// ---- pull requests (`gh pr list --json …` and `gh pr view --json …`)
+
+// A web link to a pull request in one spelling, or null for anything else. People and tools write pr_url, so only what is
+// rebuilt here is ever used.
+export function prLink(text) {
+  const m = typeof text === "string" && /^https:\/\/([a-z0-9][a-z0-9.-]*(?::\d+)?)\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#]\S*)?$/i.exec(text.trim());
+  return m ? `https://${m[1]}/${m[2]}/${m[3]}/pull/${m[4]}`.toLowerCase() : null;
+}
 
 export function parsePulls(text) {
-  const rows = JSON.parse(text);
-  return new Map(
-    (Array.isArray(rows) ? rows : []).map((p) => [
-      p.headRefName,
-      { number: p.number, url: p.url, draft: Boolean(p.isDraft), checks: checksOf(p.statusCheckRollup) },
-    ]),
-  );
+  return [JSON.parse(text)].flat().filter((p) => prLink(p?.url)).map((p) => ({
+    key: prLink(p.url), number: p.number, url: p.url, branch: p.headRefName ?? null, draft: Boolean(p.isDraft),
+    state: String(p.state ?? "open").toLowerCase(), checks: checksOf(p.statusCheckRollup),
+  }));
+}
+
+// An item's pull request: the one its pr_url names, else one whose branch has its id or is checked out in its worktree.
+// An open one wins, then the newest. `linked` ones were looked up for a pr_url, so their branches say nothing here.
+function pullOf(item, tree, pulls, ids) {
+  const named = item.link ? pulls.find((p) => p.key === item.link) : null;
+  if (named?.state === "open") return named;
+  const own = pulls
+    .filter((p) => !p.linked && p.branch && (p.branch === tree?.branch || (itemIn(p.branch, [item.id]) && itemIn(p.branch, ids) === item.id)))
+    .sort((a, b) => b.number - a.number);
+  return own.find((p) => p.state === "open") ?? named ?? own[0] ?? null;
 }
 
 function checksOf(rollup) {
@@ -135,8 +151,9 @@ function checksOf(rollup) {
 const URGENCY = ["blocked", "working", "done", "idle"];
 
 // Joins items to worktrees, panes and agents. Nothing is stored: a pane belongs to an item when its live folder is in the
-// item's worktree, or when its tab is named after the item (a tab opened before the worktree exists).
-export function joinWork({ items, worktrees, panes = [], agents = [], spaces = [], pulls = new Map(), ahead = new Map() }) {
+// item's worktree, or when its tab is named after the item (a tab opened before the worktree exists). A pull request alone
+// counts only for an item in progress, so an old merge doesn't make a ready item look started.
+export function joinWork({ items, worktrees, panes = [], agents = [], spaces = [], pulls = [], ahead = new Map() }) {
   const main = worktrees[0]?.path ?? null;
   const ids = items.map((i) => i.id);
   const trees = new Map();
@@ -163,11 +180,15 @@ export function joinWork({ items, worktrees, panes = [], agents = [], spaces = [
     if (!held || (rank >= 0 && (heldRank < 0 || rank < heldRank))) work.set(id, entry);
   }
   const out = new Map();
-  for (const id of new Set([...trees.keys(), ...work.keys()])) {
+  for (const item of items) {
+    const id = item.id;
     const tree = trees.get(id) ?? null;
+    const live = tree || work.has(id);
+    if (!live && item.status !== "in_progress") continue;
+    const pull = pullOf(item, tree, pulls, ids);
+    if (!live && !pull) continue;
     out.set(id, {
-      tree, pane: work.get(id) ?? null, ahead: tree?.branch ? ahead.get(tree.branch) ?? 0 : 0,
-      pull: tree?.branch ? pulls.get(tree.branch) ?? null : null,
+      tree, pane: work.get(id) ?? null, ahead: tree?.branch ? ahead.get(tree.branch) ?? 0 : 0, pull,
     });
   }
   return out;
@@ -175,20 +196,23 @@ export function joinWork({ items, worktrees, panes = [], agents = [], spaces = [
 
 export const STAGES = ["worktree", "commits", "pull request", "checks"];
 
-// One state per stage: done, run, fail or none.
+// One state per stage: done, run, fail or none. A merge is past them all, even once the worktree is gone.
 export function stagesOf(w) {
+  if (w?.pull?.state === "merged") return STAGES.map(() => "done");
   const checks = { passed: "done", failed: "fail", running: "run" }[w?.pull?.checks] ?? "none";
   return [w?.tree ? "done" : "none", w?.ahead || w?.pull ? "done" : "none", w?.pull ? "done" : "none", checks];
 }
 
 // What to say about an item in progress, most urgent first. "Blocked" is never used: Herdr means a person is needed, beads
-// means another item is.
+// means another item is. "Merged" never becomes "Complete": a merge doesn't prove the item is finished.
 export function stateOf(w) {
   const agent = w?.pane?.status;
   const since = w?.pane?.since ?? null;
   if (agent === "blocked") return { kind: "you", text: "Needs you", since };
-  if (w?.pull?.checks === "failed") return { kind: "fail", text: "Checks failed", since: null };
+  const merged = w?.pull?.state === "merged";
+  if (!merged && w?.pull?.checks === "failed") return { kind: "fail", text: "Checks failed", since: null };
   if (agent === "working") return { kind: "run", text: "Working", since };
+  if (merged) return { kind: "done", text: "Merged", since: null };
   if (w?.pull?.checks === "passed" && !w.pull.draft) return { kind: "done", text: "Checks passed", since: null };
   if (agent === "done") return { kind: "done", text: "Finished", since };
   if (agent === "idle") return { kind: "idle", text: "Idle", since };

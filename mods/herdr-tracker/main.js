@@ -2,24 +2,23 @@
 // Reads beads only (every bd call passes --readonly) and stores nothing about tabs: it joins live data on each draw.
 import { View, div, svg } from "gpui-kit";
 import { agents, checking, closeOverlay, exec, focused, hc, home, nextCommand, notify, openOverlay, panes, pickFolder, props, run, setShared, settings as appSettings, shared, spaces, window as appWindow } from "herdr";
-import { bdProblem, buildPlan, idleAgent, joinWork, itemIn, parseIds, parseItems, parsePulls, parseWorktrees, basename, screenLines, sections, settingsFor, withSettings } from "./model.js";
+import { bdProblem, buildPlan, idleAgent, joinWork, itemIn, parseIds, parseItems, parseWorktrees, basename, screenLines, sections, settingsFor, withSettings } from "./model.js";
 import { button, colors, column, line, mono, row, segments, small } from "./ui.js";
 import { detail } from "./detail.js";
 import { list } from "./list.js";
 import { map, newCamera } from "./map.js";
 import { confirm, draft, handoff, opener, settings, sheet, WAYS } from "./panels.js";
+import { Pulls } from "./pulls.js";
 import { wall } from "./wall.js";
 
 const MOD = "herdr-tracker";
 const SETTINGS = `${MOD}.settings`;
 const ITEMS_MS = 10000; // bd's own reads rewrite its files, so watching the folder would never settle
-const PULLS_MS = 60000;
 const SCREENS_MS = 3000;
 const STARTED_MS = 5000; // how long a new tab has to appear
 const SENT_MS = 120000; // how long Build stays off after a press, while the agent makes its worktree
 const VIEWS = [["list", "List"], ["map", "Map"], ["wall", "Wall"]];
 const SENT = `${MOD}.sent`; // { "<project> <id>": when Build last started it, for SENT_MS }
-const PULL_FIELDS = "number,url,headRefName,isDraft,statusCheckRollup";
 
 // The folder the person is in: the focused pane's, else one from the shown tab, else one from the space.
 function here() {
@@ -45,8 +44,7 @@ export default class Tracker extends View {
     this.ready = new Set();
     this.worktrees = [];
     this.ahead = new Map();
-    this.pulls = new Map();
-    this.pullsAt = 0;
+    this.pulls = this.newPulls();
     this.screens = new Map();
     this.details = new Map(); // id -> { data } or { error }
     this.loaded = false;
@@ -150,18 +148,21 @@ export default class Tracker extends View {
     this.ahead = new Map(counts);
   }
 
-  // Only when an item has a worktree, at most once a minute. No gh, no login or no GitHub remote: no pull requests.
+  // No gh, no login or no GitHub remote: no pull requests.
+  newPulls() {
+    return new Pulls(async (args) => {
+      const r = await exec("gh", args, { cwd: this.project.main });
+      return r.code === 0 ? r.stdout : null;
+    });
+  }
+
   async readPulls(cx) {
-    if (!this.settings.github) return void (this.pulls = new Map());
-    if (Date.now() - this.pullsAt < PULLS_MS || !this.ahead.size) return;
-    this.pullsAt = Date.now();
-    try {
-      const r = await exec("gh", ["pr", "list", "--limit", "100", "--json", PULL_FIELDS], { cwd: this.project.main });
-      if (r.code === 0) this.pulls = parsePulls(r.stdout);
-      cx.notify();
-    } catch (_e) {
-      // gh isn't installed
-    }
+    if (!this.settings.github) return void (this.pulls = this.newPulls());
+    await this.pulls.read(() => {
+      this.join();
+      return this.sections.progress;
+    }, this.ahead.size > 0);
+    cx.notify();
   }
 
   async read(id, cx) {
@@ -384,7 +385,7 @@ export default class Tracker extends View {
 
   // Items with what Herdr says right now.
   join() {
-    this.work = joinWork({ items: this.items, worktrees: this.worktrees, panes: panes(), agents: agents(), spaces: spaces(), pulls: this.pulls, ahead: this.ahead });
+    this.work = joinWork({ items: this.items, worktrees: this.worktrees, panes: panes(), agents: agents(), spaces: spaces(), pulls: this.settings.github ? this.pulls.all : [], ahead: this.ahead });
     this.sections = sections(this.items, this.ready, this.work);
   }
 

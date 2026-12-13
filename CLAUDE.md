@@ -8,6 +8,7 @@ Work items are in beads (`bd`, tested with 1.3.4).
 - Start one with `bd update <id> --status in_progress`.
 - Work in a git worktree on a branch named `<id>-<slug>`: the board matches on the id. Put worktrees beside this
   folder, in `../herdr-tracker-worktrees/<id>-<slug>`, not inside it, where `npm test` would also run their tests.
+- When you open a pull request, record it with `bd update <id> --set-metadata pr_url=<link>`.
 - File a new problem with `bd create "<problem>" -d "<why it matters, and what done looks like>"`.
 - Label what an item needs next with `bd label add <id> <label>`: `build` (ready for an agent), `shape` (needs more
   thought) or `you` (needs a person).
