@@ -366,7 +366,7 @@ export default class Tracker extends View {
     if (e.key === "escape" && this.reading) return this.open(null, cx);
     this.join();
     const s = this.sections;
-    const ids = this.view === "wall" ? s.progress.map((i) => i.id) : [...s.progress, ...s.ready, ...s.waiting, ...s.later].map((i) => i.id);
+    const ids = this.view === "wall" ? s.progress.map((i) => i.id) : [...s.progress, ...s.finished, ...s.ready, ...s.waiting, ...s.later].map((i) => i.id);
     if (!ids.length) return;
     if (e.key === "down" || e.key === "up") {
       const n = ids.indexOf(this.selected);

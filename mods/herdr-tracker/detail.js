@@ -43,7 +43,7 @@ function links(board, title, ids) {
 export function facts(board, item) {
   const w = board.work.get(item.id);
   const c = colors();
-  const state = stateOf(w);
+  const state = stateOf(w, item.status === "closed");
   const started = item.status === "in_progress" || w;
   const unblocks = board.items.filter((i) => i.status !== "closed" && i.blockers.includes(item.id)).map((i) => i.id);
   return column().gap(14).child(actions(board, item))

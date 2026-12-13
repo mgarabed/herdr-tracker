@@ -1,4 +1,5 @@
-// The List view: in progress, ready, waiting, later. Narrow panes get two-line rows; wide ones a preview beside the list.
+// The List view: in progress, finished, ready, waiting, later. Narrow panes get two-line rows; wide ones a preview
+// beside the list.
 import { div, PathBuilder } from "gpui-kit";
 import { ago, burnup, dayName, hintOf, STAGES, stagesOf } from "./model.js";
 import { chip, colors, column, glyph, heading, line, mono, row, small, strip } from "./ui.js";
@@ -79,6 +80,7 @@ export function list(board, width) {
   };
   const rows = [
     ...section(board, "progress", "In progress", c.run, s.progress, (i) => progressRow(board, i, narrow), narrow ? "" : STAGES.join(" · ")),
+    ...section(board, "finished", "Finished", c.done, s.finished, (i) => progressRow(board, i, narrow), narrow ? "" : "tab still open"),
     ...section(board, "ready", "Ready", c.done, s.ready, (i) => itemRow(board, i, hint(i)), narrow ? "" : "priority, then age"),
     ...section(board, "waiting", "Waiting on other items", c.muted, s.waiting, (i) => itemRow(board, i, waits(i)), ""),
     ...section(board, "later", "Later", c.muted, s.later, (i) => itemRow(board, i, small(i.status === "open" ? "" : i.status, c.muted)), ""),
