@@ -43,14 +43,14 @@ function links(board, title, ids) {
 export function facts(board, item) {
   const w = board.work.get(item.id);
   const c = colors();
-  const state = stateOf(w);
+  const state = stateOf(w, item.status === "closed");
   const started = item.status === "in_progress" || w;
   const unblocks = board.items.filter((i) => i.status !== "closed" && i.blockers.includes(item.id)).map((i) => i.id);
   return column().gap(14).child(actions(board, item))
     .when(started, (e) => e.child(column().gap(6)
       .child(row().gap(7).items_center().child(glyph(state.kind)).child(div().text_size(13).text_color(c[state.kind]).child(state.text)))
-      .child(strip(stagesOf(w), STAGES, 220))
-      .child(row().w(250).justify_between().children(STAGES.map((s) => small(s, c.dim).text_size(11))))))
+      .when(item.status !== "closed", (e) => e.child(strip(stagesOf(w), STAGES, 220))
+        .child(row().w(250).justify_between().children(STAGES.map((s) => small(s, c.dim).text_size(11)))))))
     .child(column().gap(4).child(fact("Created", String(item.created ?? "").slice(0, 10)))
       .when(item.labels.length, (e) => e.child(fact("Labels", item.labels.join(", "))))
       .when(w?.tree, (e) => e.child(fact("Branch", w.tree.branch ?? "detached")))

@@ -152,10 +152,12 @@ const URGENCY = ["blocked", "working", "done", "idle"];
 
 // Joins items to worktrees, panes and agents. Nothing is stored: a pane belongs to an item when its live folder is in the
 // item's worktree, or when its tab is named after the item (a tab opened before the worktree exists). A pull request alone
-// counts only for an item in progress, so an old merge doesn't make a ready item look started.
+// counts only for an item in progress, so an old merge doesn't make a ready item look started. A terminal still reports
+// its folder after its worktree is removed, so a closed item also keeps one whose folder path has its id.
 export function joinWork({ items, worktrees, panes = [], agents = [], spaces = [], pulls = [], ahead = new Map() }) {
   const main = worktrees[0]?.path ?? null;
   const ids = items.map((i) => i.id);
+  const closed = new Set(items.filter((i) => i.status === "closed").map((i) => i.id));
   const trees = new Map();
   for (const w of worktrees.slice(1)) {
     const id = itemIn(w.branch, ids) ?? itemIn(basename(w.path), ids);
@@ -168,9 +170,13 @@ export function joinWork({ items, worktrees, panes = [], agents = [], spaces = [
     if (!p.terminal) continue;
     const tree = worktrees.slice(1).filter((w) => within(p.cwd, w.path)).sort((a, b) => b.path.length - a.path.length)[0];
     const tab = tabs.get(p.tab);
-    const id = tree
+    let id = tree
       ? [...trees].find(([, w]) => w === tree)?.[0] ?? null
       : within(p.cwd, main) && tab?.named ? itemIn(tab.name, ids) : null;
+    if (!tree && !id) {
+      const left = itemIn(within(p.cwd, main) ? p.cwd.slice(main.length) : p.cwd, ids);
+      if (closed.has(left)) id = left;
+    }
     if (!id) continue;
     const agent = byPane.get(p.pane) ?? null;
     const rank = agent ? URGENCY.indexOf(agent.status) : -1;
@@ -204,8 +210,10 @@ export function stagesOf(w) {
 }
 
 // What to say about an item in progress, most urgent first. "Blocked" is never used: Herdr means a person is needed, beads
-// means another item is. "Merged" never becomes "Complete": a merge doesn't prove the item is finished.
-export function stateOf(w) {
+// means another item is. "Merged" never becomes "Complete": a merge doesn't prove the item is finished. Closing it does,
+// whatever its agent is doing.
+export function stateOf(w, closed = false) {
+  if (closed) return { kind: "done", text: "Complete", since: null };
   const agent = w?.pane?.status;
   const since = w?.pane?.since ?? null;
   if (agent === "blocked") return { kind: "you", text: "Needs you", since };
@@ -225,7 +233,11 @@ const KINDS = ["you", "fail", "run", "done", "idle"];
 export function sections(items, ready, work) {
   const open = new Map(items.filter((i) => i.status !== "closed").map((i) => [i.id, i]));
   const order = (a, b) => a.priority - b.priority || String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id);
-  const out = { progress: [], ready: [], waiting: [], later: [] };
+  // Closed items whose tab is still open, last closed first. A worktree alone doesn't count.
+  const finished = items.filter((i) => i.status === "closed" && work.get(i.id)?.pane)
+    .sort((a, b) => String(b.closed).localeCompare(String(a.closed)) || order(a, b))
+    .map((i) => ({ ...i, waits: [], work: work.get(i.id), state: stateOf(work.get(i.id), true) }));
+  const out = { progress: [], finished, ready: [], waiting: [], later: [] };
   for (const i of [...open.values()].sort(order)) {
     const waits = i.blockers.filter((b) => open.has(b));
     const row = { ...i, waits, work: work.get(i.id) ?? null };

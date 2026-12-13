@@ -5,7 +5,8 @@ being worked on, what is ready and what is waiting, next to the agents doing the
 
 ![The board's list, with an item open beside it](preview.png)
 
-- **List.** Items in progress with their agent's live state, then ready, waiting and later items.
+- **List.** Items in progress with their agent's live state, then finished items whose tab is still open, then ready,
+  waiting and later items.
 - **Map.** What has to happen before what. Epics are boxes that fold. Hover an item to trace what it waits on and what
   it unblocks, and click it for its details.
 - **Wall.** The current screen of every item in progress, with the ones that need you first.
@@ -40,6 +41,7 @@ The board keeps no record of tabs. It compares what Herdr, git and beads report:
 - A worktree belongs to an item when its branch or folder name contains the item's id, such as `app-12-login`.
 - A terminal belongs to an item when it is inside that worktree.
 - Before there is a worktree, a tab in the project belongs to the item its name mentions. Build names its tabs this way.
+- A tab left in a removed worktree still belongs to a closed item when its folder's path contains the item's id.
 
 The four dots on each item in progress are worktree, commits, pull request and checks.
 
@@ -59,6 +61,9 @@ bd update app-12 --set-metadata pr_url=https://github.com/you/app/pull/34
 
 After the merge, an item still in progress says "Merged", keeps its link and has all four dots filled. It doesn't say the
 item is complete, because only you or your agent know that. Close it with `bd close`.
+
+A closed item whose tab is still open moves to Finished and says "Complete", so you can go to the tab and close it. It
+leaves the list when the tab closes. A leftover worktree alone doesn't keep it there.
 
 ## Hints
 

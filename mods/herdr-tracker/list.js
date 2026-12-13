@@ -1,4 +1,5 @@
-// The List view: in progress, ready, waiting, later. Narrow panes get two-line rows; wide ones a preview beside the list.
+// The List view: in progress, finished, ready, waiting, later. Narrow panes get two-line rows; wide ones a preview
+// beside the list.
 import { div, PathBuilder } from "gpui-kit";
 import { ago, burnup, dayName, hintOf, STAGES, stagesOf } from "./model.js";
 import { chip, colors, column, glyph, heading, line, mono, row, small, strip } from "./ui.js";
@@ -18,12 +19,13 @@ function progressRow(board, i, narrow) {
   const when = ago(i.state.since, Date.now());
   const state = row().gap(6).items_center().text_size(12).child(div().flex_none().text_color(tone).child(i.state.text))
     .when(when, (e) => e.child(div().flex_none().text_color(c.muted).child(`· ${when}`)));
-  const dots = strip(stagesOf(i.work), STAGES, narrow ? 62 : 76);
+  // GitHub isn't asked about closed items, so their dots could be wrong.
+  const dots = i.status === "closed" ? null : strip(stagesOf(i.work), STAGES, narrow ? 62 : 76);
   return shell(board, i.id).py(5).child(glyph(i.state.kind))
     .child(column().flex_1().min_w(0).gap(2)
       .child(row().gap(8).items_center().child(mono(i.id, c.foreground)).child(line(i.title, c.foreground)))
-      .child(row().items_center().child(state).child(div().flex_1()).when(narrow, (e) => e.child(dots))))
-    .when(!narrow, (e) => e.child(dots));
+      .child(row().items_center().child(state).child(div().flex_1()).when(narrow && dots, (e) => e.child(dots))))
+    .when(!narrow && dots, (e) => e.child(dots));
 }
 
 function itemRow(board, i, right) {
@@ -79,6 +81,7 @@ export function list(board, width) {
   };
   const rows = [
     ...section(board, "progress", "In progress", c.run, s.progress, (i) => progressRow(board, i, narrow), narrow ? "" : STAGES.join(" · ")),
+    ...section(board, "finished", "Finished", c.done, s.finished, (i) => progressRow(board, i, narrow), narrow ? "" : "tab still open"),
     ...section(board, "ready", "Ready", c.done, s.ready, (i) => itemRow(board, i, hint(i)), narrow ? "" : "priority, then age"),
     ...section(board, "waiting", "Waiting on other items", c.muted, s.waiting, (i) => itemRow(board, i, waits(i)), ""),
     ...section(board, "later", "Later", c.muted, s.later, (i) => itemRow(board, i, small(i.status === "open" ? "" : i.status, c.muted)), ""),

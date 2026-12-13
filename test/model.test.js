@@ -168,6 +168,51 @@ test("sections: bd decides what is ready; live work moves an item to In progress
   assert.deepEqual(s.waiting[0].waits, ["a"]);
 });
 
+// The sections of a board with app-1 in the given state, joined the way the board does it.
+const boardOf = (over, { worktrees = [trees[0]], cwd, tab = "x", status = null } = {}) => {
+  const items = [item("app-1", over), item("app-2")];
+  const work = m.joinWork({
+    items, worktrees, spaces: space([["a", tab]]),
+    panes: cwd ? [{ pane: "p1", terminal: "t1", tab: "a", cwd }] : [],
+    agents: status ? [{ pane: "p1", status, since: 5 }] : [],
+  });
+  return m.sections(items, new Set(["app-2"]), work);
+};
+const done = { status: "closed", closed: "2026-01-02T00:00:00Z" };
+const finishedIds = (...a) => boardOf(...a).finished.map((i) => i.id);
+
+test("finished: a closed item with an open tab is complete, whatever its agent is doing", () => {
+  for (const status of ["idle", "done", "working", "blocked", null]) {
+    const s = boardOf(done, { worktrees: trees, cwd: trees[1].path, status });
+    assert.deepEqual([s.progress.length, s.finished.map((i) => [i.id, i.state.kind, i.state.text])], [0, [["app-1", "done", "Complete"]]], String(status));
+    assert.equal(s.finished[0].work.pane.pane, "p1", "Go to tab has a pane to go to");
+  }
+  assert.deepEqual(finishedIds(done, { cwd: "/r", tab: "app-1 Title" }), ["app-1"], "a tab named after it");
+});
+
+test("finished: it leaves with its tab, and a leftover worktree doesn't keep it", () => {
+  for (const worktrees of [trees, [trees[0]]]) {
+    const s = boardOf(done, { worktrees });
+    assert.deepEqual([s.progress, s.finished], [[], []]);
+  }
+});
+
+test("finished: a tab outlives its removed worktree, for closed items only", () => {
+  for (const cwd of [trees[1].path, "/w/app-1-login/src"]) {
+    assert.deepEqual(finishedIds(done, { cwd }), ["app-1"]);
+    const open = boardOf({}, { cwd });
+    assert.deepEqual([open.progress, open.finished], [[], []]);
+  }
+  assert.deepEqual(finishedIds(done, { cwd: "/w/app-12-x" }), []);
+  assert.deepEqual(finishedIds(done, { cwd: "/elsewhere", tab: "app-1 Title" }), [], "a tab in another project is not ours");
+});
+
+test("finished: last closed first", () => {
+  const items = ["01", "03", "02"].map((d, n) => item(`app-${n}`, { status: "closed", closed: `2026-01-${d}T00:00:00Z` }));
+  const work = new Map(items.map((i) => [i.id, { pane: { pane: i.id } }]));
+  assert.deepEqual(m.sections(items, new Set(), work).finished.map((i) => i.id), ["app-1", "app-2", "app-0"]);
+});
+
 test("burn-up: running totals up to today", () => {
   const rows = m.burnup([item("a"), item("b", { created: "2026-01-02T10:00:00Z", status: "closed", closed: "2026-01-03T01:00:00Z" })], Date.parse("2026-01-04T12:00:00Z"));
   assert.deepEqual(rows.map((r) => [r.created, r.closed]), [[1, 0], [2, 0], [2, 1], [2, 1]]);
