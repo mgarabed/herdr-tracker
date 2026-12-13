@@ -23,10 +23,21 @@ It follows your Herdr theme, [light](images/light.png) or dark.
 You need the Herdr desktop app and `bd` on your PATH. `git` adds worktrees, and `gh` adds pull requests and checks; both
 are optional.
 
+Tell the agent in your Herdr window:
+
+```
+Read ~/.config/herdr-app/AGENTS.md, then add this mod: herdr.dev/mods/mgarabed/herdr-tracker
+```
+
+It reads the recipe and the files first, tells you what the mod runs, and leaves your layout as it is. To do it by hand,
+copy the folder. The next time you open the command palette, the board is in it:
+
 ```sh
-git clone <this repository> herdr-tracker
+git clone https://github.com/mgarabed/herdr-tracker
 cp -R herdr-tracker/mods/herdr-tracker ~/.config/herdr-app/mods/
 ```
+
+## Open a board
 
 From a terminal in your project, open the command palette, choose **Beads board**, and pick where it should go: beside
 the pane, in a new tab, or in a floating window.
@@ -120,10 +131,17 @@ Mods are trusted code, so here is everything this one does:
 
 It reads items every 10 seconds while the Herdr window is visible.
 
+## Watch out
+
+Build tells an agent to read an item and act on it, so an item's text is an instruction. If other people can add items to
+your backlog, read an item before you build it, and keep **Ask before starting** on. That window shows the command but not
+the item's text.
+
 ## Limits
 
 - This is an early version.
 - Projects on other machines aren't supported yet.
+- Images in an item's text aren't loaded or shown.
 - The wall shows plain text. Showing the real terminal at a small size would resize it for the agent.
 - Tested on macOS with Herdr 0.1.21 and bd 1.3.4.
 
