@@ -72,15 +72,19 @@ export class Pulls {
     for (const p of found) this.merged.set(p.key, p);
   }
 
-  // Links that aren't in either list: another repository, or an old pull request.
+  // Links that aren't in either list: another repository, or an old pull request. Anyone who can edit an item writes the
+  // link, and gh sends an Enterprise token to any site it doesn't know. So only GitHub itself, or the site the project's
+  // own pull requests are on.
   async readLinks(links) {
+    const site = (link) => link.split("/")[2];
     const listed = new Set([...this.open.map((p) => p.key), ...this.merged.keys()]);
+    const known = new Set(["github.com", ...[...listed].map(site)]);
     const due = (link) => {
       const held = this.linked.get(link);
       const wait = { merged: Infinity, open: OPEN_MS }[held?.pull?.state] ?? MERGED_MS;
       return !held || this.now() - held.at >= wait;
     };
-    await Promise.all([...new Set(links)].filter((l) => l && !listed.has(l) && due(l)).map(async (link) => {
+    await Promise.all([...new Set(links)].filter((l) => l && !listed.has(l) && known.has(site(l)) && due(l)).map(async (link) => {
       const at = this.now();
       const found = await this.ask(["pr", "view", link, "--json", CHECKS]);
       this.linked.set(link, { pull: found ? found[0] ?? null : this.linked.get(link)?.pull ?? null, at });

@@ -112,8 +112,9 @@ Mods are trusted code, so here is everything this one does:
   - `gh pr list` for open pull requests and their checks, at most once a minute.
   - `gh pr list --state merged` for the latest 100 merged ones, when an item in progress has no pull request, at most
     every five minutes, and straight away when an item's pull request leaves the open list.
-  - `gh pr view <link>` for a `pr_url` that is in neither list. It asks the site the link names, at most once a minute
-    while that pull request is open, every five minutes if it is closed or can't be read, and never again once merged.
+  - `gh pr view <link>` for a `pr_url` that is in neither list, at most once a minute while that pull request is open,
+    every five minutes if it is closed or can't be read, and never again once merged. Only for links to github.com or the
+    site your project's own pull requests are on.
 - `hc read` for the wall, and `hc send` when Build uses an idle agent.
 - Your agent command, when you press Build. It is started directly, not through a shell.
 
