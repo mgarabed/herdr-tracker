@@ -67,7 +67,7 @@ Open them with the button at the top right of the board.
 | Labels for hints | `build`, `shape`, `you` |
 | Show pull requests and checks | On |
 
-The settings apply to every project.
+Each project has its own settings, shared by all its worktrees.
 
 ## Keys
 
@@ -99,6 +99,7 @@ It reads items every 10 seconds while the Herdr window is visible.
 ## Development
 
 ```sh
+npm run dev    # links the mod into Herdr and reloads it on every save
 npm test
 herdr-app check mods/herdr-tracker
 ```

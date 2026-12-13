@@ -2,7 +2,7 @@
 // Reads beads only (every bd call passes --readonly) and stores nothing about tabs: it joins live data on each draw.
 import { View, div, svg } from "gpui-kit";
 import { agents, checking, closeOverlay, exec, focused, hc, home, nextCommand, notify, openOverlay, panes, pickFolder, props, run, setShared, settings as appSettings, shared, spaces, window as appWindow } from "herdr";
-import { bdProblem, buildPlan, idleAgent, joinWork, itemIn, normalizeSettings, parseIds, parseItems, parsePulls, parseWorktrees, basename, screenLines, sections } from "./model.js";
+import { bdProblem, buildPlan, idleAgent, joinWork, itemIn, parseIds, parseItems, parsePulls, parseWorktrees, basename, screenLines, sections, settingsFor, withSettings } from "./model.js";
 import { button, colors, column, line, mono, row, segments, small } from "./ui.js";
 import { detail } from "./detail.js";
 import { list } from "./list.js";
@@ -305,7 +305,7 @@ export default class Tracker extends View {
   }
 
   saveSettings(raw, cx) {
-    setShared(SETTINGS, normalizeSettings(raw));
+    setShared(SETTINGS, withSettings(shared(SETTINGS), this.project.main, raw));
     this.pullsAt = 0;
     this.dismiss(cx);
   }
@@ -346,7 +346,7 @@ export default class Tracker extends View {
   command(name, cx) {
     if (name === "focus") this.handle.focus();
     else if (VIEWS.some(([v]) => v === name)) this.show(name, cx);
-    else if (name === "settings") this.panel = { kind: "settings", draft: draft(this.settings) };
+    else if (name === "settings" && this.project) this.panel = { kind: "settings", draft: draft(this.settings) };
     else if (name === "refresh") this.refresh(cx);
     else if (name === "back") this.key({ key: "escape" }, cx);
     else if (name === "next" || name === "previous") this.key({ key: name === "next" ? "down" : "up" }, cx);
@@ -373,7 +373,7 @@ export default class Tracker extends View {
   // ---- drawing
 
   get settings() {
-    return normalizeSettings(shared(SETTINGS));
+    return settingsFor(shared(SETTINGS), this.project?.main);
   }
 
   // Items with what Herdr says right now.

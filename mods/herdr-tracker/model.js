@@ -27,6 +27,16 @@ export function normalizeSettings(raw) {
   };
 }
 
+// Saved settings are kept by project: the path of its main checkout, so every worktree shares them.
+const saved = (all) => (all && typeof all === "object" && !Array.isArray(all) ? all : {});
+export function settingsFor(all, project) {
+  const own = saved(all);
+  return normalizeSettings(project && Object.hasOwn(own, project) ? own[project] : null);
+}
+export function withSettings(all, project, raw) {
+  return { ...saved(all), [project]: normalizeSettings(raw) };
+}
+
 // ---- beads
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

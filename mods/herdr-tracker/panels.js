@@ -1,7 +1,7 @@
 // The small screens: settings, the Build confirmation, the hand-off command, and the opener the palette shows.
 import { div } from "gpui-kit";
 import { Input, InputState } from "gpui-base";
-import { DEFAULTS, HINTS } from "./model.js";
+import { basename, DEFAULTS, HINTS } from "./model.js";
 import { button, colors, column, fact, line, MONO, row } from "./ui.js";
 
 const title = (text) => div().flex_none().text_size(16).font_semibold().text_color(colors().foreground).child(text);
@@ -59,7 +59,7 @@ export function settings(board, d, close) {
     .when(on, (e) => e.child(div().w(6).h(6).rounded(round ? 3 : 1.5).bg(c.accent)));
   const option = (key, value, label, on, round) => row().id(`set-${key}-${value}`).h(26).gap(9).items_center().cursor_pointer().on_click(set(key, value)).child(mark(on, round)).child(line(label, c.foreground));
   return [
-    title("Settings"),
+    title(`Settings for ${basename(board.project.main)}`),
     column().gap(2).child(name("When I press Build"))
       .child(option("target", "tab", "Open a new tab", d.target === "tab", true))
       .child(option("target", "idle", "Use an idle agent in this project, or a new tab", d.target === "idle", true))

@@ -15,6 +15,15 @@ test("settings: each bad field falls back on its own", () => {
   assert.deepEqual(m.normalizeSettings(null), m.DEFAULTS);
 });
 
+test("settings: each project keeps its own", () => {
+  const all = m.withSettings(m.withSettings(null, "/a", { prompt: "A {id}" }), "/b", { target: "copy" });
+  assert.equal(m.settingsFor(all, "/a").prompt, "A {id}");
+  assert.equal(m.settingsFor(all, "/b").target, "copy");
+  assert.equal(m.settingsFor(all, "/b").prompt, m.DEFAULTS.prompt);
+  assert.deepEqual(m.settingsFor(all, "/new"), m.DEFAULTS);
+  assert.deepEqual(m.settingsFor("broken", null), m.DEFAULTS);
+});
+
 test("items: blockers and parent come from this item's own edges; odd ids are dropped", () => {
   const [a, ...rest] = m.parseItems(JSON.stringify([
     { id: "app-1", title: "A", priority: 0, status: "open", issue_type: "bug", dependencies: [
