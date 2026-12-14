@@ -251,6 +251,20 @@ export function sections(items, ready, work) {
   return out;
 }
 
+export const FIRST = 12; // rows a section shows before "Show more"
+
+// What the list draws, top to bottom: each section's heading, the rows it shows, then "Show more" if it has more.
+// The arrow keys and scrolling use this too, so they can't reach a row that isn't drawn.
+export function listEntries(sections, expanded) {
+  return ["progress", "finished", "ready", "waiting", "later"].flatMap((key) => {
+    const rows = sections[key];
+    if (!rows.length) return [];
+    const all = expanded.has(key);
+    return [{ kind: "heading", key, count: rows.length }, ...(all ? rows : rows.slice(0, FIRST)).map((item) => ({ kind: "row", key, item })),
+      ...(rows.length > FIRST ? [{ kind: "more", key, all, hidden: rows.length - FIRST }] : [])];
+  });
+}
+
 // Items created and closed, as running totals per day, for the last `days` days with any history.
 export function burnup(items, now, days = 30) {
   const day = (iso) => Math.floor(Date.parse(iso) / 86400000);

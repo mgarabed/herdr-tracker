@@ -30,6 +30,8 @@ them and how that agent is doing, draws how items depend on each other, and star
   for shape and the traced path.
 - Clicking a row opens the item. On the map it opens beside the map from 860 px, and the map moves just enough to keep the item in view. A press that moves more than 5 px is a drag, not a click. Scrolling or dragging moves
   the map. Pinching or cmd-scrolling zooms. Hovering dims everything not connected to that item.
+- In the list, up and down stop only on rows that are showing, not ones behind Show more, and the list scrolls just enough
+  to show the selected row.
 - Build and Settings open in small windows over the board (`openOverlay`, `kind: "window"`, 480 px wide). They can be
   dragged and reopen where they were left. Esc or Cancel closes them.
 - Build shows what will run, then opens a background tab and posts a toast that leads to it. If no tab appears within 5

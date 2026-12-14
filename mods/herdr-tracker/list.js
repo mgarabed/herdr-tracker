@@ -1,10 +1,8 @@
 // The List view: in progress, finished, ready, waiting, later. Narrow panes get two-line rows; wide ones a preview
 // beside the list.
 import { div, PathBuilder } from "gpui-kit";
-import { ago, burnup, dayName, hintOf, STAGES, stagesOf } from "./model.js";
+import { ago, burnup, dayName, hintOf, listEntries, STAGES, stagesOf } from "./model.js";
 import { chip, colors, column, glyph, heading, line, mono, row, small, strip } from "./ui.js";
-
-const FIRST = 12; // rows a section shows before "Show more"
 
 function shell(board, id) {
   const c = colors();
@@ -34,15 +32,10 @@ function itemRow(board, i, right) {
     .child(line(i.title, c.terminal_foreground ?? c.foreground)).child(right);
 }
 
-function section(board, key, title, color, rows, draw, note) {
-  if (!rows.length) return [];
-  const all = board.expanded.has(key);
-  const shown = all ? rows : rows.slice(0, FIRST);
-  const out = [heading(`head-${key}`, title, rows.length, color, note), ...shown.map(draw)];
-  if (rows.length > FIRST)
-    out.push(row().id(`more-${key}`).h(28).px(10).items_center().cursor_pointer().text_size(12).text_color(colors().muted)
-      .hover((s) => s.text_color(colors().foreground)).on_click((_e, cx) => board.expand(key, cx)).child(all ? "Show fewer" : `Show ${rows.length - FIRST} more`));
-  return out;
+function more(board, { key, all, hidden }) {
+  const c = colors();
+  return row().id(`more-${key}`).h(28).px(10).items_center().cursor_pointer().text_size(12).text_color(c.muted)
+    .hover((s) => s.text_color(c.foreground)).on_click((_e, cx) => board.expand(key, cx)).child(all ? "Show fewer" : `Show ${hidden} more`);
 }
 
 export function chart(items, width) {
@@ -71,7 +64,6 @@ export function chart(items, width) {
 
 export function list(board, width) {
   const c = colors();
-  const s = board.sections;
   const narrow = width < 440;
   const labels = board.settings.labels;
   const waits = (i) => small(`${narrow ? "" : "waiting on "}${i.waits.length === 1 ? i.waits[0] : i.waits.length ? `${i.waits.length} items` : "something else"}`, c.muted);
@@ -79,16 +71,27 @@ export function list(board, width) {
     const h = hintOf(i, labels);
     return h ? chip(h, c[h]) : small(i.type === "task" ? "" : i.type, c.muted);
   };
-  const rows = [
-    ...section(board, "progress", "In progress", c.run, s.progress, (i) => progressRow(board, i, narrow), narrow ? "" : STAGES.join(" · ")),
-    ...section(board, "finished", "Finished", c.done, s.finished, (i) => progressRow(board, i, narrow), narrow ? "" : "tab still open"),
-    ...section(board, "ready", "Ready", c.done, s.ready, (i) => itemRow(board, i, hint(i)), narrow ? "" : "priority, then age"),
-    ...section(board, "waiting", "Waiting on other items", c.muted, s.waiting, (i) => itemRow(board, i, waits(i)), ""),
-    ...section(board, "later", "Later", c.muted, s.later, (i) => itemRow(board, i, small(i.status === "open" ? "" : i.status, c.muted)), ""),
-  ];
+  // title, colour, how to draw a row, and a note for wide panes
+  const looks = {
+    progress: ["In progress", c.run, (i) => progressRow(board, i, narrow), STAGES.join(" · ")],
+    finished: ["Finished", c.done, (i) => progressRow(board, i, narrow), "tab still open"],
+    ready: ["Ready", c.done, (i) => itemRow(board, i, hint(i)), "priority, then age"],
+    waiting: ["Waiting on other items", c.muted, (i) => itemRow(board, i, waits(i)), ""],
+    later: ["Later", c.muted, (i) => itemRow(board, i, small(i.status === "open" ? "" : i.status, c.muted)), ""],
+  };
+  const entries = listEntries(board.sections, board.expanded);
+  const rows = entries.map((e) => {
+    const [title, color, draw, note] = looks[e.key];
+    if (e.kind === "heading") return heading(`head-${e.key}`, title, e.count, color, narrow ? "" : note);
+    return e.kind === "more" ? more(board, e) : draw(e.item);
+  });
+  // Every entry is a direct child of the scroll area, so its place here is the one to scroll to.
+  const wanted = board.revealRow ? entries.findIndex((e) => e.kind === "row" && e.item.id === board.revealRow) : -1;
+  board.revealRow = null;
+  if (wanted >= 0) board.scroll.scroll_to_item(wanted);
   return column().size_full().min_h(0).when(width >= 440, (e) => {
     const trend = chart(board.items, width - 28);
     return trend ? e.child(trend) : e;
-  }).child(column().id("list").flex_1().min_h(0).overflow_y_scrollbar().p(6)
+  }).child(column().id("list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(board.scroll).p(6)
     .children(rows.length ? rows : [div().p(14).text_color(c.muted).child("Nothing open. Add an item with `bd create`.")]));
 }
