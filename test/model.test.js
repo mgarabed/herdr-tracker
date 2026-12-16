@@ -277,3 +277,19 @@ test("words", () => {
   assert.deepEqual(m.screenLines("a\n\x1b[31mb\x1b[0m  \nc\n\n \n", 2), ["b", "c"]);
   assert.equal(m.bdProblem("Error: no beads database found\nHint").kind, "no-beads");
 });
+
+test("list: only the rows on screen can be selected, and each entry's place counts headings and Show more", () => {
+  const rows = (name, n) => Array.from({ length: n }, (_, i) => item(`${name}-${i + 1}`));
+  const s = { progress: rows("p", 1), finished: [], ready: rows("r", m.FIRST + 3), waiting: [], later: rows("l", m.FIRST) };
+  const ids = (entries) => entries.filter((e) => e.kind === "row").map((e) => e.item.id);
+  const shut = m.listEntries(s, new Set());
+  assert.deepEqual(ids(shut), ["p-1", ...s.ready.slice(0, m.FIRST).map((i) => i.id), ...s.later.map((i) => i.id)]);
+  assert.deepEqual(shut.filter((e) => e.kind !== "row").map((e) => [e.kind, e.key]), [["heading", "progress"], ["heading", "ready"], ["more", "ready"], ["heading", "later"]]);
+  assert.equal(shut.find((e) => e.kind === "more").hidden, 3);
+  // Above the first Later row: 3 headings, the 1 + FIRST rows shown, and one Show more.
+  assert.equal(shut.findIndex((e) => e.item?.id === "l-1"), 3 + 1 + m.FIRST + 1);
+  const open = m.listEntries(s, new Set(["ready"]));
+  assert.deepEqual(ids(open), [...s.progress, ...s.ready, ...s.later].map((i) => i.id));
+  assert.equal(open.find((e) => e.kind === "more").all, true);
+  assert.deepEqual(m.listEntries({ progress: [], finished: [], ready: [], waiting: [], later: [] }, new Set()), []);
+});

@@ -1,8 +1,9 @@
 // Herdr Tracker: a project's beads items beside the agents working on them.
 // Reads beads only (every bd call passes --readonly) and stores nothing about tabs: it joins live data on each draw.
 import { View, div, svg } from "gpui-kit";
+import { ScrollHandle } from "gpui-base";
 import { agents, checking, closeOverlay, exec, focused, hc, home, nextCommand, notify, openOverlay, panes, pickFolder, props, run, setShared, settings as appSettings, shared, spaces, window as appWindow } from "herdr";
-import { bdProblem, buildPlan, idleAgent, joinWork, itemIn, parseIds, parseItems, parseWorktrees, basename, screenLines, sections, settingsFor, withSettings } from "./model.js";
+import { bdProblem, buildPlan, idleAgent, joinWork, itemIn, listEntries, parseIds, parseItems, parseWorktrees, basename, screenLines, sections, settingsFor, withSettings } from "./model.js";
 import { button, colors, column, line, mono, row, segments, small } from "./ui.js";
 import { detail } from "./detail.js";
 import { list } from "./list.js";
@@ -56,6 +57,8 @@ export default class Tracker extends View {
     this.expanded = new Set();
     this.folded = new Set();
     this.camera = newCamera();
+    this.scroll = ScrollHandle.new(); // the list's position
+    this.revealRow = null; // the row the list scrolls to when it's next drawn
     this.size = null;
     this.way = 0;
     if (p.panel) {
@@ -366,12 +369,16 @@ export default class Tracker extends View {
     if (e.key === "escape" && this.reading) return this.open(null, cx);
     this.join();
     const s = this.sections;
-    const ids = this.view === "wall" ? s.progress.map((i) => i.id) : [...s.progress, ...s.finished, ...s.ready, ...s.waiting, ...s.later].map((i) => i.id);
+    const rows = this.view === "wall" ? s.progress
+      : this.view === "list" ? listEntries(s, this.expanded).filter((e) => e.kind === "row").map((e) => e.item)
+      : [...s.progress, ...s.finished, ...s.ready, ...s.waiting, ...s.later];
+    const ids = rows.map((i) => i.id);
     if (!ids.length) return;
     if (e.key === "down" || e.key === "up") {
       const n = ids.indexOf(this.selected);
       this.selected = ids[e.key === "down" ? Math.min(ids.length - 1, n + 1) : Math.max(0, n - 1)];
       this.camera.reveal = this.selected;
+      if (this.view === "list") this.revealRow = this.selected;
       if (this.reading || this.size?.width >= 860) cx.spawn((cx) => this.read(this.selected, cx));
     } else if (e.key === "enter" && this.selected) return this.open(this.selected, cx);
     cx.notify();
