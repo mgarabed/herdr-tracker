@@ -161,6 +161,14 @@ away from your own window:
 HERDR_APP_HOME=/tmp/herdr-dev HC_SESSION=dev /Applications/Herdr.app/Contents/MacOS/Herdr
 ```
 
+## Contributing
+
+Use [GitHub issues](https://github.com/mgarabed/herdr-tracker/issues) to find work and report problems, and send changes
+as a pull request that links its issue. `npm test` must pass.
+
+This project's own beads backlog is the maintainer's and isn't in the repo, so a fresh clone has no items. Please don't
+run `bd init` or create beads items here.
+
 ## License
 
 [MIT](LICENSE)
