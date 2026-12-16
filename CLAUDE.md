@@ -2,6 +2,12 @@
 
 A beads board for the Herdr desktop app. `README.md` says what it does and what it runs.
 
+## Contributing
+The beads backlog is the maintainer's and isn't in the repo, so a fresh clone has no items.
+- Without that backlog, skip the Backlog section below: don't run `bd init` or create beads items here.
+- Use [GitHub issues](https://github.com/mgarabed/herdr-tracker/issues) to find work and report problems.
+- Send changes as a pull request that links its issue.
+
 ## Backlog
 Work items are in beads (`bd`, tested with 1.3.4).
 - Find work with `bd ready`; read an item with `bd show <id>`.
