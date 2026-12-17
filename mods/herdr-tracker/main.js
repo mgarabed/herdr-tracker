@@ -86,7 +86,10 @@ export default class Tracker extends View {
     if (this.opening) return;
     this.field = InputState.new({ placeholder: "Filter by id or title" });
     this.field.on("change", (_e, cx) => this.setFilter(this.field.value(), cx));
-    this.field.on("submit", (_e, cx) => this.key({ key: "enter" }, cx));
+    this.field.on("submit", (_e, cx) => {
+      this.key({ key: "enter" }, cx);
+      if (this.reading) this.handle.focus(); // the item is open: 1, 2 and 3 work again
+    });
     this.field.on("focus", (_e, cx) => this.setTyping(true, cx));
     this.field.on("blur", (_e, cx) => this.setTyping(false, cx));
     cx.timer.every(ITEMS_MS, (cx) => this.shown() && this.refresh(cx));
@@ -448,7 +451,10 @@ export default class Tracker extends View {
   // A key pressed on the board. Keys typed in the field come here too, before the field gets them: leave it all but
   // these three. Enter comes back as the field's "submit".
   pressed(e, cx) {
-    if (this.typing && !["up", "down", "escape"].includes(e.key)) return;
+    if (this.typing) {
+      if (!["up", "down", "escape"].includes(e.key)) return;
+      cx.stop_propagation(); // or up and down would move the field's cursor too
+    }
     const slash = (e.key === "/" || e.key_char === "/") && !e.modifiers?.platform && !e.modifiers?.control;
     if (slash && this.loaded && this.view === "list") {
       cx.stop_propagation(); // or the field would get the slash
