@@ -293,3 +293,19 @@ test("list: only the rows on screen can be selected, and each entry's place coun
   assert.equal(open.find((e) => e.kind === "more").all, true);
   assert.deepEqual(m.listEntries({ progress: [], finished: [], ready: [], waiting: [], later: [] }, new Set()), []);
 });
+
+test("filter: any part of the id or title, ignoring case", () => {
+  const i = item("app-12", { title: "Fix the Login (again)" });
+  for (const text of ["app-12", "P-1", "login", "THE LOG", "(again)", "  fix ", "", "  "]) assert.equal(m.matches(i, text), true, text);
+  for (const text of ["app-2", "log in", ".*", "bug"]) assert.equal(m.matches(i, text), false, text);
+});
+
+test("filter: the list shows every match, with no Show more and no empty sections", () => {
+  const rows = (name, n) => Array.from({ length: n }, (_, i) => item(`${name}-${i + 1}`));
+  const s = { progress: rows("p", 1), finished: rows("f", 1), ready: rows("r", m.FIRST + 3), waiting: [], later: rows("l", m.FIRST) };
+  const entries = m.listEntries(s, new Set(), "R-");
+  assert.deepEqual(entries.map((e) => e.item?.id ?? [e.kind, e.key, e.count]), [["heading", "ready", m.FIRST + 3], ...s.ready.map((i) => i.id)]);
+  assert.deepEqual(m.listEntries(s, new Set(), "f-1").map((e) => e.item?.id ?? e.key), ["finished", "f-1"]);
+  assert.deepEqual(m.listEntries(s, new Set(), "nothing like it"), []);
+  assert.deepEqual(m.listEntries(s, new Set(), "  "), m.listEntries(s, new Set()));
+});
