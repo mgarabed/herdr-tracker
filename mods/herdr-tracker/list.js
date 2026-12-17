@@ -1,6 +1,7 @@
 // The List view: in progress, finished, ready, waiting, later. Narrow panes get two-line rows; wide ones a preview
 // beside the list.
 import { div, PathBuilder } from "gpui-kit";
+import { Input } from "gpui-base";
 import { ago, burnup, dayName, hintOf, listEntries, STAGES, stagesOf } from "./model.js";
 import { chip, colors, column, glyph, heading, line, mono, row, small, strip } from "./ui.js";
 
@@ -62,6 +63,13 @@ export function chart(items, width) {
     .child(row().w(w).justify_between().child(small(dayName(days[0].day), c.dim)).child(small("today", c.dim)));
 }
 
+// The filter's field. Its presses are stopped: in a floating window they would move the window.
+export function filterField(board) {
+  const c = colors();
+  return row().id("filter").w_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .child(Input.new(board.field).w_full().h(26).px(9).items_center().rounded(6).border(1).border_color(board.typing ? c.accent : c.input).bg(c.background).text_size(12).text_color(c.foreground));
+}
+
 export function list(board, width) {
   const c = colors();
   const narrow = width < 440;
@@ -79,7 +87,7 @@ export function list(board, width) {
     waiting: ["Waiting on other items", c.muted, (i) => itemRow(board, i, waits(i)), ""],
     later: ["Later", c.muted, (i) => itemRow(board, i, small(i.status === "open" ? "" : i.status, c.muted)), ""],
   };
-  const entries = listEntries(board.sections, board.expanded);
+  const entries = listEntries(board.sections, board.expanded, board.filter);
   const rows = entries.map((e) => {
     const [title, color, draw, note] = looks[e.key];
     if (e.kind === "heading") return heading(`head-${e.key}`, title, e.count, color, narrow ? "" : note);
@@ -89,9 +97,10 @@ export function list(board, width) {
   const wanted = board.revealRow ? entries.findIndex((e) => e.kind === "row" && e.item.id === board.revealRow) : -1;
   board.revealRow = null;
   if (wanted >= 0) board.scroll.scroll_to_item(wanted);
+  const none = board.filter.trim() ? `No items here match “${board.filter.trim()}”. Press Esc to clear the filter.` : "Nothing open. Add an item with `bd create`.";
   return column().size_full().min_h(0).when(width >= 440, (e) => {
     const trend = chart(board.items, width - 28);
     return trend ? e.child(trend) : e;
   }).child(column().id("list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(board.scroll).p(6)
-    .children(rows.length ? rows : [div().p(14).text_color(c.muted).child("Nothing open. Add an item with `bd create`.")]));
+    .children(rows.length ? rows : [div().p(14).text_color(c.muted).child(none)]));
 }

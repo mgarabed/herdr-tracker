@@ -6,7 +6,7 @@ being worked on, what is ready and what is waiting, next to the agents doing the
 ![The board's list, with an item open beside it](preview.png)
 
 - **List.** Items in progress with their agent's live state, then finished items whose tab is still open, then ready,
-  waiting and later items.
+  waiting and later items. Type in its field to filter them by id or title.
 - **Map.** What has to happen before what. Epics are boxes that fold. Hover an item to trace what it waits on and what
   it unblocks, and click it for its details.
 - **Wall.** The current screen of every item in progress, with the ones that need you first.
@@ -109,8 +109,12 @@ Each project has its own settings, shared by all its worktrees.
 
 With the board focused: up and down move, Enter opens, Esc goes back, and 1, 2 and 3 switch views.
 
-You can bind these in Herdr's `keys.json`: `herdr-tracker.list`, `.map`, `.wall`, `.open`, `.back`, `.next`,
-`.previous`, `.refresh` and `.settings`. They act on every board on screen.
+In the list, `/` moves to the filter field. While you type, up and down move through the matches and Enter opens the
+selected one. Esc clears the filter. Closed items are left out, except those under Finished.
+
+You can bind these in Herdr's `keys.json`: `herdr-tracker.list`, `.map`, `.wall`, `.filter`, `.open`, `.back`, `.next`,
+`.previous`, `.refresh` and `.settings`. They act on every board on screen. `.filter` moves to the field too, and does
+nothing in the Map and the Wall.
 
 ## What it runs
 

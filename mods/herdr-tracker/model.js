@@ -253,12 +253,20 @@ export function sections(items, ready, work) {
 
 export const FIRST = 12; // rows a section shows before "Show more"
 
+// Whether an item's id or title contains what was typed, ignoring case. Typing nothing matches everything.
+export function matches(item, filter) {
+  const text = filter.trim().toLowerCase();
+  return item.id.toLowerCase().includes(text) || item.title.toLowerCase().includes(text);
+}
+
 // What the list draws, top to bottom: each section's heading, the rows it shows, then "Show more" if it has more.
+// A filter shows every match, so there is nothing more to show.
 // The arrow keys and scrolling use this too, so they can't reach a row that isn't drawn.
-export function listEntries(sections, expanded) {
+export function listEntries(sections, expanded, filter = "") {
   return ["progress", "finished", "ready", "waiting", "later"].flatMap((key) => {
-    const rows = sections[key];
+    const rows = sections[key].filter((i) => matches(i, filter));
     if (!rows.length) return [];
+    if (filter.trim()) return [{ kind: "heading", key, count: rows.length }, ...rows.map((item) => ({ kind: "row", key, item }))];
     const all = expanded.has(key);
     return [{ kind: "heading", key, count: rows.length }, ...(all ? rows : rows.slice(0, FIRST)).map((item) => ({ kind: "row", key, item })),
       ...(rows.length > FIRST ? [{ kind: "more", key, all, hidden: rows.length - FIRST }] : [])];

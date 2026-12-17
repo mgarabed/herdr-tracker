@@ -1,12 +1,12 @@
 // Herdr Tracker: a project's beads items beside the agents working on them.
 // Reads beads only (every bd call passes --readonly) and stores nothing about tabs: it joins live data on each draw.
 import { View, div, svg } from "gpui-kit";
-import { ScrollHandle } from "gpui-base";
+import { InputState, ScrollHandle } from "gpui-base";
 import { agents, checking, closeOverlay, exec, focused, hc, home, nextCommand, notify, openOverlay, panes, pickFolder, props, run, setShared, settings as appSettings, shared, spaces, window as appWindow } from "herdr";
 import { bdProblem, buildPlan, idleAgent, joinWork, itemIn, listEntries, parseIds, parseItems, parseWorktrees, basename, screenLines, sections, settingsFor, withSettings } from "./model.js";
 import { button, colors, column, line, mono, row, segments, small } from "./ui.js";
 import { detail } from "./detail.js";
-import { list } from "./list.js";
+import { filterField, list } from "./list.js";
 import { map, newCamera } from "./map.js";
 import { confirm, draft, handoff, opener, settings, sheet, WAYS } from "./panels.js";
 import { Pulls } from "./pulls.js";
@@ -16,8 +16,11 @@ const MOD = "herdr-tracker";
 const SETTINGS = `${MOD}.settings`;
 const ITEMS_MS = 10000; // bd's own reads rewrite its files, so watching the folder would never settle
 const SCREENS_MS = 3000;
+const PAUSE_MS = 250; // a pause in typing
+const FOCUS_MS = 1000; // how long Herdr has to give a board the keyboard
 const STARTED_MS = 5000; // how long a new tab has to appear
 const SENT_MS = 120000; // how long Build stays off after a press, while the agent makes its worktree
+const WIDE = 860; // from here an item opens beside the list, and the filter fits in the header
 const VIEWS = [["list", "List"], ["map", "Map"], ["wall", "Wall"]];
 const SENT = `${MOD}.sent`; // { "<project> <id>": when Build last started it, for SENT_MS }
 
@@ -60,6 +63,10 @@ export default class Tracker extends View {
     this.scroll = ScrollHandle.new(); // the list's position
     this.revealRow = null; // the row the list scrolls to when it's next drawn
     this.size = null;
+    this.filter = ""; // what the list's field says
+    this.typing = false; // the field has the keyboard
+    this.field = null;
+    this.wanted = 0; // when the filter command asked for this board's pane
     this.way = 0;
     if (p.panel) {
       this.project = { main: p.folder };
@@ -77,6 +84,11 @@ export default class Tracker extends View {
       await this.refresh(cx);
     });
     if (this.opening) return;
+    this.field = InputState.new({ placeholder: "Filter by id or title" });
+    this.field.on("change", (_e, cx) => this.setFilter(this.field.value(), cx));
+    this.field.on("submit", (_e, cx) => this.key({ key: "enter" }, cx));
+    this.field.on("focus", (_e, cx) => this.setTyping(true, cx));
+    this.field.on("blur", (_e, cx) => this.setTyping(false, cx));
     cx.timer.every(ITEMS_MS, (cx) => this.shown() && this.refresh(cx));
     cx.timer.every(SCREENS_MS, (cx) => this.shown() && this.view === "wall" && this.readScreens(cx));
     cx.spawn(async (cx) => {
@@ -209,6 +221,7 @@ export default class Tracker extends View {
     this.view = view;
     this.reading = false;
     localStorage.setItem("view", view);
+    this.leaveField();
     if (view === "wall") this.readScreens(cx);
     cx.notify();
   }
@@ -218,7 +231,71 @@ export default class Tracker extends View {
     this.reading = Boolean(id);
     this.camera.reveal = id;
     if (id) cx.spawn((cx) => this.read(id, cx));
+    this.leaveField();
     cx.notify();
+  }
+
+  // ---- the list's filter
+
+  get wide() {
+    return this.size?.width >= WIDE;
+  }
+  // Whether the list is on screen: in a narrow pane an open item covers it.
+  get listed() {
+    return this.loaded && this.view === "list" && (this.wide || !this.reading || !this.byId.has(this.selected));
+  }
+
+  setTyping(on, cx) {
+    this.typing = on;
+    cx.notify();
+  }
+
+  // Back to the board's own keys once the field isn't drawn. Nothing else would take the keyboard from it.
+  leaveField() {
+    if (this.typing && !this.listed) this.handle.focus();
+  }
+
+  toFilter(cx) {
+    if (!this.loaded || this.view !== "list") return;
+    this.reading = false;
+    this.field.set_selected_range({ start: 0, end: this.field.value().length });
+    this.field.focus();
+    cx.notify();
+  }
+
+  // The filter command can come while a terminal's pane is the focused one, so focus the board's pane too. A board isn't
+  // told which pane it's in, so ask for the first on the tab: if Herdr then sends it "focus", it goes back to its field.
+  claimFilter(cx) {
+    if (!this.loaded || this.view !== "list") return;
+    const tab = spaces().find((s) => s.active)?.tabs.find((t) => t.active)?.id;
+    const boards = panes().filter((p) => p.mod === MOD && p.tab === tab);
+    if (!props()?.overlay && boards.length && !boards.some((p) => p.focused)) {
+      this.wanted = Date.now();
+      run("pane.focus", { pane: boards[0].pane });
+    }
+    this.toFilter(cx);
+  }
+
+  // Keeps the selection on a row that's showing, so Enter opens what the person sees.
+  setFilter(text, cx) {
+    if (text === this.filter) return;
+    this.filter = text;
+    this.join();
+    const ids = this.listedIds();
+    if (text.trim() && ids.length && !ids.includes(this.selected)) {
+      const id = (this.selected = ids[0]);
+      // Read it once the typing pauses: bd takes one read at a time.
+      if (this.wide) cx.spawn(async (cx) => {
+        await cx.sleep(PAUSE_MS);
+        if (this.selected === id) await this.read(id, cx);
+      });
+    }
+    this.revealRow = this.selected;
+    cx.notify();
+  }
+
+  listedIds() {
+    return listEntries(this.sections, this.expanded, this.filter).filter((e) => e.kind === "row").map((e) => e.item.id);
   }
 
   hovering(id, on, cx) {
@@ -354,33 +431,59 @@ export default class Tracker extends View {
   // `herdr-tracker.<command>` from keys.json or `herdr-app do`. It reaches every board on screen, so none of them starts
   // or sends anything.
   command(name, cx) {
-    if (name === "focus") this.handle.focus();
+    if (name === "focus") {
+      this.handle.focus();
+      if (Date.now() - this.wanted < FOCUS_MS) this.toFilter(cx);
+      this.wanted = 0;
+    }
     else if (VIEWS.some(([v]) => v === name)) this.show(name, cx);
     else if (name === "settings" && this.project) this.openPanel("settings");
+    else if (name === "filter") this.claimFilter(cx);
     else if (name === "refresh") this.refresh(cx);
     else if (name === "back") this.key({ key: "escape" }, cx);
     else if (name === "next" || name === "previous") this.key({ key: name === "next" ? "down" : "up" }, cx);
     else if (name === "open") this.key({ key: "enter" }, cx);
   }
 
+  // A key pressed on the board. Keys typed in the field come here too, before the field gets them: leave it all but
+  // these three. Enter comes back as the field's "submit".
+  pressed(e, cx) {
+    if (this.typing && !["up", "down", "escape"].includes(e.key)) return;
+    const slash = (e.key === "/" || e.key_char === "/") && !e.modifiers?.platform && !e.modifiers?.control;
+    if (slash && this.loaded && this.view === "list") {
+      cx.stop_propagation(); // or the field would get the slash
+      return this.toFilter(cx);
+    }
+    this.key(e, cx);
+  }
+
   key(e, cx) {
     const at = { 1: "list", 2: "map", 3: "wall" }[e.key];
     if (at) return this.show(at, cx);
-    if (e.key === "escape" && this.reading) return this.open(null, cx);
+    // Beside the list an item can't be closed, so there Esc goes straight to the filter.
+    if (e.key === "escape" && this.reading && !this.listed) return this.open(null, cx);
+    if (e.key === "escape" && this.listed) {
+      this.reading = false;
+      this.field.set_value("");
+      this.setFilter("", cx);
+      if (this.typing) this.handle.focus();
+      return cx.notify();
+    }
     this.join();
     const s = this.sections;
-    const rows = this.view === "wall" ? s.progress
-      : this.view === "list" ? listEntries(s, this.expanded).filter((e) => e.kind === "row").map((e) => e.item)
-      : [...s.progress, ...s.finished, ...s.ready, ...s.waiting, ...s.later];
-    const ids = rows.map((i) => i.id);
+    const ids = this.view === "list" ? this.listedIds()
+      : (this.view === "wall" ? s.progress : [...s.progress, ...s.finished, ...s.ready, ...s.waiting, ...s.later]).map((i) => i.id);
     if (!ids.length) return;
     if (e.key === "down" || e.key === "up") {
       const n = ids.indexOf(this.selected);
       this.selected = ids[e.key === "down" ? Math.min(ids.length - 1, n + 1) : Math.max(0, n - 1)];
       this.camera.reveal = this.selected;
       if (this.view === "list") this.revealRow = this.selected;
-      if (this.reading || this.size?.width >= 860) cx.spawn((cx) => this.read(this.selected, cx));
-    } else if (e.key === "enter" && this.selected) return this.open(this.selected, cx);
+      if (this.reading || this.wide) cx.spawn((cx) => this.read(this.selected, cx));
+    } else if (e.key === "enter" && this.selected) {
+      if (this.view === "list" && this.filter.trim() && !ids.includes(this.selected)) return; // a refresh took it out of the matches
+      return this.open(this.selected, cx);
+    }
     cx.notify();
   }
 
@@ -405,12 +508,14 @@ export default class Tracker extends View {
       .on_size_change((size, cx) => {
         const zoom = appSettings().zoom || 1;
         this.size = { width: size.width / zoom, height: size.height / zoom };
+        this.leaveField();
         cx.notify();
       })
-      .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx));
+      .track_focus(this.handle).on_key_down((e, cx) => this.pressed(e, cx));
     if (!this.size) return root;
     const { width, height } = this.size;
     return root.child(this.header(width)).when(this.problem && this.loaded, (e) => e.child(this.band()))
+      .when(this.listed && !this.wide, (e) => e.child(div().flex_none().px(14).pt(8).pb(2).child(filterField(this))))
       .child(div().id("body").flex_1().min_h(0).w_full().on_mouse_down("left", (_e, cx) => this.press(cx)).child(this.body(width, height - 46)));
   }
 
@@ -428,7 +533,8 @@ export default class Tracker extends View {
     return row().flex_none().h(46).pl(14).pr(8).gap(10).items_center().border_b(1).border_color(c.border)
       .child(div().min_w(0).truncate().font_semibold().child(basename(this.project?.main) || "Beads board"))
       .when(this.loaded && width >= 500, (e) => e.child(small(`${open} open · ${this.items.length - open} closed`, c.muted)))
-      .child(div().flex_1()).child(row().id("controls").gap(10).items_center().on_mouse_down("left", (_e, cx) => this.press(cx)).child(segments("view", VIEWS, this.view, (v, cx) => this.show(v, cx)))
+      .child(div().flex_1()).when(this.listed && this.wide, (e) => e.child(div().w(220).flex_none().child(filterField(this))))
+      .child(row().id("controls").gap(10).items_center().on_mouse_down("left", (_e, cx) => this.press(cx)).child(segments("view", VIEWS, this.view, (v, cx) => this.show(v, cx)))
       .child(row().id("settings").flex_none().w(26).h(26).items_center().justify_center().rounded(6).cursor_pointer().tooltip("Settings").hover((s) => s.bg(c.hover))
         .on_click((_e, cx) => {
           this.command("settings", cx);
@@ -448,7 +554,7 @@ export default class Tracker extends View {
     if (!this.loaded) return column().p(16).gap(10).text_color(c.muted).child(this.problem?.text ?? "Reading items…")
       .when(this.project && this.problem, (e) => e.child(mono(this.tilde(this.project.main), c.dim)));
     const item = this.byId.get(this.selected);
-    if (this.reading && item && (this.view === "wall" || width < 860)) return detail(this, item, width);
+    if (this.reading && item && (this.view === "wall" || width < WIDE)) return detail(this, item, width);
     if (this.view === "map" && this.reading && item) {
       const side = Math.min(560, Math.round(width * 0.42));
       return row().size_full().items_stretch().child(div().w(width - side).h_full().flex_none().child(map(this, width - side, height)))
@@ -456,7 +562,7 @@ export default class Tracker extends View {
     }
     if (this.view === "map") return map(this, width, height);
     if (this.view === "wall") return wall(this, width);
-    if (width < 860 || !item) return list(this, width);
+    if (width < WIDE || !item) return list(this, width);
     const left = Math.min(560, Math.round(width * 0.52));
     return row().size_full().items_stretch().child(div().w(left).h_full().flex_none().child(list(this, left)))
       .child(div().flex_1().min_w(0).h_full().border_l(1).border_color(c.border).child(detail(this, item, width - left, { back: null })));
