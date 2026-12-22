@@ -60,8 +60,9 @@ The four dots on each item in progress are worktree, commits, pull request and c
 
 1. The link in the item's `pr_url` metadata, when there is one. It must be an `https` link to a pull request; anything
    else is ignored.
-2. Otherwise, a pull request whose branch name contains the item's id, or whose branch is checked out in the item's
-   worktree. The worktree can be gone.
+2. Otherwise, a pull request from the branch the item's worktree is on. One from another branch is earlier work and is
+   ignored.
+3. Without a worktree, or when it isn't on a branch, a pull request whose branch name contains the item's id.
 
 An open pull request wins over a merged one, even one `pr_url` names. Then the newest wins. One closed without merging
 doesn't count.
