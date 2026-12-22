@@ -127,13 +127,15 @@ export function parsePulls(text) {
   }));
 }
 
-// An item's pull request: the one its pr_url names, else one whose branch has its id or is checked out in its worktree.
-// An open one wins, then the newest. `linked` ones were looked up for a pr_url, so their branches say nothing here.
+// An item's pull request: the one its pr_url names, else one from the branch its worktree is on. One from another branch is
+// earlier work. With no worktree, or one on no branch, it is one whose branch has the item's id. An open one wins, then
+// the newest. `linked` ones were looked up for a pr_url, so their branches say nothing here.
 function pullOf(item, tree, pulls, ids) {
   const named = item.link ? pulls.find((p) => p.key === item.link) : null;
   if (named?.state === "open") return named;
+  const ours = (branch) => (tree?.branch ? branch === tree.branch : itemIn(branch, ids) === item.id);
   const own = pulls
-    .filter((p) => !p.linked && p.branch && (p.branch === tree?.branch || (itemIn(p.branch, [item.id]) && itemIn(p.branch, ids) === item.id)))
+    .filter((p) => !p.linked && p.branch && ours(p.branch))
     .sort((a, b) => b.number - a.number);
   return own.find((p) => p.state === "open") ?? named ?? own[0] ?? null;
 }

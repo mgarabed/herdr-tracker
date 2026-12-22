@@ -133,6 +133,19 @@ test("pull requests: found by id in the branch, with or without a worktree", () 
   assert.equal(pullFor(busy(), [pull(6, "odd")], [trees[0], { path: "/w/app-1", branch: "odd" }]), 6);
 });
 
+test("pull requests: with a worktree on a new branch, one from an earlier branch is earlier work", () => {
+  const again = [trees[0], { path: "/w/app-1-again", branch: "app-1-again" }];
+  const old = pull(3, "app-1-login", "merged");
+  const work = m.joinWork({ items: [busy()], worktrees: again, pulls: [old] }).get("app-1");
+  assert.equal(work.pull, null);
+  assert.deepEqual(m.stagesOf(work), ["done", "none", "none", "none"]);
+  assert.equal(m.stateOf(work).text, "No tab open");
+  assert.equal(pullFor(busy(), [old, pull(4, "app-1-again")], again), 4);
+  assert.equal(pullFor(busy(), [old, pull(4, "app-1-again", "merged")], again), 4);
+  assert.equal(pullFor(busy({ link: url(3) }), [old], again), 3, "pr_url names it");
+  assert.equal(pullFor(busy(), [old], [trees[0], { path: "/w/app-1", branch: null }]), 3, "no branch to go by");
+});
+
 test("pull requests: an open one wins, then the newest; pr_url comes first", () => {
   const b = "app-1-login";
   assert.equal(pullFor(busy(), [pull(9, b, "merged"), pull(4, b), pull(5, b)]), 5);

@@ -46,8 +46,8 @@ them and how that agent is doing, draws how items depend on each other, and star
 - `spaces()`, `panes()` and `agents()` for live state, `exec` for `bd --readonly`, `git` and `gh`, `hc` for `read` and
   `send`, `shared` for settings, and `notify`.
 - Nothing about tabs is stored. An item is matched to a worktree by id in the branch or folder name, and to a terminal
-  by folder, or by tab name before a worktree exists. Its pull request comes from its `pr_url` metadata, else from the id
-  in the pull request's branch name.
+  by folder, or by tab name before a worktree exists. Its pull request comes from its `pr_url` metadata, else from
+  its worktree's branch, or without a worktree from the id in the pull request's branch name.
 - Items are polled every 10 seconds. Don't watch the `.beads` folder: reading it with `bd` rewrites files in it.
 - Map curves come from `PathBuilder` and `window.paint_path`. The boxes are positioned elements, since paths can't hold
   text. Only boxes in view are drawn.
